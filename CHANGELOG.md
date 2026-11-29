@@ -5,6 +5,87 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.21.0] - 2026-11-29
+
+Três itens das notas do Claude Code 2.1.331–2.1.332. Uma sessão nova agora
+avisa quando a onda agendada de uma execução 00c não disparou (a 10.20.0 só
+detectava isso no resume). O shell inline das skills ganha um guard opcional
+com as mesmas regras do `bash-guard`. Os spans de trace com `gen_ai.usage.*`
+foram avaliados e não adotados, com a evidência registrada.
+
+### Added
+
+- **Hook `SessionStart` `sessionstart-wakeup-check.sh`.** Roda só em sessão
+  nova (`source=startup`; `resume`, `clear`, `compact` e `fork` ficam em
+  silêncio). Chama `state-ondas.sh wakeup-check` para `agente-00c-state` e
+  para até 20 dirs de `feature-00c-state`, e avisa cada onda perdida com o
+  horário previsto, o atraso e o comando de retomada
+  (`/agente-00c-resume` ou `/feature-00c-resume <short>`). O aviso chega ao
+  operador (`systemMessage`) e ao modelo (`additionalContext`), com a
+  instrução de não retomar nada por conta própria. Nunca grava no state;
+  qualquer falha é silenciosa, sempre exit 0 (~90 ms medidos). Acha o
+  projeto pelo cwd, pelos ancestrais até o `.git` e por
+  `CLAUDE_PROJECT_DIR`. A cópia provisionada em `.claude/hooks/` nunca
+  executa um `state-ondas.sh` do próprio repositório: resolve o runtime pelo
+  plugin ou pelo `$HOME` (issue #253).
+- **`cstk hooks install --with-skill-shell-guard`.** Registra
+  `pretooluse-bash-guard.sh` também no evento `PreSkillShellCommand`
+  (snippet separado `settings.skill-shell-guard.snippet.json`, matcher
+  `Bash|PowerShell`, `onFailure: "block"`). Opt-in, default desligado, fora
+  do plugin. Com Claude Code < 2.1.332 detectado, não registra e avisa (as
+  versões antigas abrem um diálogo na inicialização ao ver o evento);
+  versão indetectável registra com aviso. Com o plugin ativo, a flag não se
+  aplica e o comando avisa (issue #251).
+
+### Changed
+
+- **`pretooluse-bash-guard.sh` atende `PreSkillShellCommand`.** Mesmo script,
+  mesmas regras, só age em execução 00c ativa. A recusa sai com
+  `hookEventName: "PreSkillShellCommand"` e o log grava
+  `source: "preskillshell-bash-guard"` mais `skill_command` (nome da skill,
+  scrubbed, até 200 caracteres). O `PreToolUse` mantém o rótulo histórico.
+- **`SessionStart` registrado no plugin e no snippet clássico.**
+  `plugins/cstk/hooks/hooks.json` e `settings.snippet.json` ganham o evento
+  com matcher `startup`, timeout 5. O `cstk hooks install` acrescenta o
+  grupo sem apagar um `SessionStart` que o projeto já tenha (dedup por
+  `command`).
+- **`cstk hooks status`** lista o hook de `SessionStart` (marcado como aviso,
+  não conta como guarda ausente) e uma linha `PreSkillShellCommand
+  registro=<settings.json|settings.local.json|both|none>`.
+- **Docs.** `docs/agente-00c(.pt-BR).md` descrevem o opt-in do shell inline
+  e o aviso automático de onda perdida; os READMEs citam o hook novo e a
+  flag. `docs/cstk-usage(.pt-BR).md` ganham a seção "Why per-request trace
+  spans are not a source (issue #252)": na 2.1.332 o span
+  `claude_code.llm_request` traz `gen_ai.usage.*` (a doc oficial diz que
+  não), mas adotar exigiria um receptor vivo a sessão inteira, descartar os
+  dados de identidade de todo span e normalizar o total de entrada, que
+  inclui cache nos traces e não nas métricas.
+
+### Fixed
+
+- **`.bak` do `settings.json` perdia o original do operador.** Com dois
+  merges encadeados no mesmo `cstk hooks install` (guardas + loose-usage, e
+  agora `SessionStart`), o segundo sobrescrevia o `.bak` com o estado
+  intermediário. `merge_settings_append_hook` ganhou o parâmetro
+  `NO_BACKUP`, e só o primeiro merge grava backup.
+
+### Tests
+
+- `tests/test_sessionstart-wakeup-check.sh` (interno, 8 cenários): onda
+  perdida em agente e feature a partir de subdiretório, silêncio fora de
+  `startup`, sem state, onda no prazo/aberta/`aguardando_humano`,
+  short-name inválido, cópia provisionada que não executa script plantado
+  no repo, runtime via `$HOME` e backend SQLite.
+- `tests/test_pretooluse-bash-guard.sh` +4 cenários (recusa e permissão via
+  `PreSkillShellCommand`, sem interferência fora de execução ativa, rótulo
+  do `PreToolUse` preservado).
+- `tests/cstk/test_hooks.sh` +8 cenários (registro e append do
+  `SessionStart`, `.bak` com o original, gate de versão do skill-shell guard
+  em versão suportada/antiga/indetectável, status).
+- `tests/cstk/test_plugin-hooks-manifest.sh`: invariante HK-6
+  (`PreSkillShellCommand` ausente do plugin).
+- Suite completa local: 4838 PASS, 0 FAIL (1944s).
+
 ## [10.20.0] - 2026-11-26
 
 Resposta a duas mudanças do Claude Code. Desde a 2.1.329 o agendamento da
@@ -9143,6 +9224,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.21.0]: https://github.com/JotJunior/cstk/releases/tag/v10.21.0
 [10.20.0]: https://github.com/JotJunior/cstk/releases/tag/v10.20.0
 [10.19.0]: https://github.com/JotJunior/cstk/releases/tag/v10.19.0
 [10.18.0]: https://github.com/JotJunior/cstk/releases/tag/v10.18.0
