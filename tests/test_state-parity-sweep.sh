@@ -287,6 +287,12 @@ scenario_dinamica_17_leitores_sqlite_sem_degradacao() {
 #   gera aviso em stderr no `emit --reopen`. Coberto por
 #   tests/test_parallel-launch.sh (cenarios emit_reopen_*, inclusive
 #   state.db e rounds/r01).
+# sessionstart-wakeup-check.sh:codigo-real (issue #253) — `_swc_has_state`
+#   e o laco de state-dirs so testam EXISTENCIA (`[ -f ]`) de state.json OU
+#   state.db (builtins, antes de resolver qualquer helper), mesma classe do
+#   pre-check dos hooks acima. O conteudo e lido so pelo
+#   `state-ondas.sh wakeup-check` (backend-agnostico). Coberto por
+#   tests/test_sessionstart-wakeup-check.sh (inclusive state.db).
 _static_allowlist() {
   cat <<'EOF'
 state-rw.sh:codigo-real
@@ -307,6 +313,7 @@ posttooluse-loose-usage.sh:codigo-real
 state-rounds.sh:codigo-real
 posttooluse-jira-sync.sh:codigo-real
 parallel-launch.sh:codigo-real
+sessionstart-wakeup-check.sh:codigo-real
 EOF
 }
 

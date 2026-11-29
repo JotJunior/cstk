@@ -81,7 +81,13 @@ you can review the route, instead of blindly trusting the chain of steps.
   `state-ondas.sh wakeup-check --state-dir <SD>` (also run at the start of
   every resume) reports `missed (...)` plus
   `DIAG|warning|wave-wakeup-missed` when that time has passed without a new
-  wave. It only reports; it never resumes anything by itself.
+  wave. It only reports; it never resumes anything by itself. Since
+  issue #253 a `SessionStart` hook (`sessionstart-wakeup-check.sh`, in the
+  plugin's `hooks.json` and in the classic snippet, matcher `startup`) runs
+  that check when a NEW session opens in the project and shows the notice
+  with the resume command, so nobody has to remember to look. It stays
+  silent on `claude --resume` (where the original schedule still fires).
+  Projects provisioned before it get it on the next `cstk hooks install`.
 - **No native observability of consumed tokens**: the session budget uses
   proxies (wave tool calls, wallclock, state size).
 - **No raw `git push`, no external deploy, no `sudo`**: by the feature's
@@ -371,6 +377,20 @@ depend on the orchestrator remembering):
    `REGRA_VIOLADA`). The operator's manual sessions stay intact. Auditable
    decisions in `.claude/enforcement-log.jsonl` (secrets scrubbed before
    truncation).
+   **Opt-in: skill inline shell** (`cstk hooks install
+   --with-skill-shell-guard`, Claude Code >= 2.1.332, issue #251): registers
+   the `PreSkillShellCommand` event to the same script, so the inline shell
+   command a skill or command runs while it loads (`` !`<cmd>` ``) goes
+   through the same `bash-guard.sh` rules during an active run. A refused
+   command does not run; the skill loads and Claude reads
+   `[not run: blocked by hook: <reason>]` in its place. The log line uses
+   `source: "preskillshell-bash-guard"` plus `skill_command`. It is not in
+   the default nor in the plugin's `hooks.json` because Claude Code
+   <= 2.1.331 opens a dialog at start when a settings file names the event;
+   a detected version below the floor is not registered. cstk's own skills
+   use no inline shell, so this only matters for third-party skills, and an
+   inline command that needs permission is not run at load anyway (Claude
+   runs it through the Bash tool, already covered by `PreToolUse`).
 2. **`cstk serve` fail-closed by default**: absence of the package's `.sha256`
    blocks (`unverifiable-blocked`); explicit and audited bypass via
    `--allow-unverified`/`CSTK_SERVE_ALLOW_UNVERIFIED=1`; a checksum mismatch

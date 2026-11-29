@@ -13,6 +13,8 @@
 #   HK-3  todo command invoca via sh "<path>"
 #   HK-4  todo path e prefixado por ${CLAUDE_PLUGIN_ROOT}
 #   HK-5  todo hook entry tem timeout: 5
+#   HK-6  evento PreSkillShellCommand ausente (opt-in, issue #251: no Claude
+#         Code <= 2.1.331 um settings que nomeia o evento abre um dialogo)
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -62,6 +64,13 @@ scenario_hk2_loose_usage_ausente() {
       return 1
       ;;
   esac
+}
+
+# HK-6: PreSkillShellCommand nunca vem no plugin (so via
+# `cstk hooks install --with-skill-shell-guard`, com checagem de versao).
+scenario_hk6_preskillshellcommand_ausente() {
+  jq -e '.hooks | has("PreSkillShellCommand") | not' "$PLUGIN_HOOKS" >/dev/null 2>&1 \
+    || { _fail "hk6_ausencia" "PreSkillShellCommand NAO deveria aparecer em hooks.json (opt-in)"; return 1; }
 }
 
 # HK-3: todo command invoca via sh "<path>".

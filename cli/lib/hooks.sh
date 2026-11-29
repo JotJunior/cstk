@@ -31,7 +31,7 @@
 #                                         no array .hooks.PostToolUse[]
 #                                         ja populado pelo merge_settings
 #                                         base (loose-usage-capture task 3.3).
-#   apply_guard_hooks <src_dir> <dest_claude_root> <dry_run> [with_loose_usage] [settings_basename]
+#   apply_guard_hooks <src_dir> <dest_claude_root> <dry_run> [with_loose_usage] [settings_basename] [with_skill_shell]
 #                                       — provisiona o hook PreToolUse/Bash
 #                                         de enforced-guards (US1): copia
 #                                         pretooluse-bash-guard.sh para
@@ -147,34 +147,41 @@ merge_settings() {
   return 0
 }
 
-# merge_settings_loose_usage TARGET SOURCE
+# merge_settings_append_hook TARGET SOURCE EVENT [NO_BACKUP]
 #
-# Merge ADITIVO especializado para o hook OPT-IN de captura de consumo
-# avulso (posttooluse-loose-usage.sh, feature loose-usage-capture task
-# 3.3). NAO reusa merge_settings (jq '*' generico): jq's `*` NAO faz merge
-# recursivo de ARRAYS — quando os dois lados tem `.hooks.PostToolUse` como
-# array, o SEGUNDO operando vence POR INTEIRO, descartando o primeiro
+# Merge ADITIVO de UM hook do SOURCE dentro de TARGET.hooks[EVENT]. NAO
+# reusa merge_settings (jq '*' generico): jq's `*` NAO faz merge recursivo
+# de ARRAYS — quando os dois lados tem `.hooks.<EVENT>` como array, o
+# SEGUNDO operando (target) vence POR INTEIRO, descartando o hook do cstk
 # (verificado empiricamente: `jq -s '.[0]*.[1]'` com dois arrays sempre
-# devolve o array do segundo operando, nunca uma uniao). Como o snippet
-# base (settings.snippet.json) ja populou target.hooks.PostToolUse com as
-# entrada obrigatoria (tick) ANTES deste merge rodar,
-# aplicar merge_settings aqui perderia o hook opt-in silenciosamente.
+# devolve o array do segundo operando, nunca uma uniao). Acontece em dois
+# casos: hook opt-in mesclado depois do snippet base (mesmo EVENT ja
+# populado pelos obrigatorios) e evento que o operador ja usa com hooks
+# proprios (ex.: um SessionStart do time).
 #
-# Estrategia: acha (ou cria) a entrada de matcher "*" dentro de
-# .hooks.PostToolUse e APPENDA o comando do SOURCE ao array .hooks[] dessa
-# entrada, dedup por `.command` (idempotente — reinstalar nao duplica).
-# jq obrigatorio (mesmo carve-out de merge_settings); target inexistente
-# apenas copia o source (source ja e um settings.json valido e minimo).
-merge_settings_loose_usage() {
-  if [ "$#" -ne 2 ]; then
-    log_error "hooks: merge_settings_loose_usage espera 2 argumentos (target, source)"
+# Estrategia: le de SOURCE o primeiro grupo de `.hooks[EVENT]` (matcher
+# opcional + primeiro hook). Acha (ou cria) o grupo de MESMO matcher em
+# TARGET (grupo sem matcher casa grupo sem matcher) e APPENDA o objeto de
+# hook inteiro (preserva timeout/onFailure), dedup por `.command`
+# (idempotente — reinstalar nao duplica). jq obrigatorio (mesmo carve-out
+# de merge_settings); target inexistente apenas copia o source.
+#
+# NO_BACKUP=1: nao regrava <target>.bak. Usado por apply_guard_hooks quando
+# o merge base da MESMA execucao ja salvou o original do operador em .bak —
+# um segundo backup aqui guardaria o estado intermediario e perderia o
+# original.
+merge_settings_append_hook() {
+  if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+    log_error "hooks: merge_settings_append_hook espera 3 ou 4 argumentos (target, source, event, [no_backup])"
     return 2
   fi
   _hooks_target=$1
   _hooks_source=$2
+  _hooks_event=$3
+  _hooks_nobak=${4:-0}
 
   if ! detect_jq; then
-    log_error "hooks: merge_settings_loose_usage exige jq (carve-out 1.1.0); use print_paste_block como fallback"
+    log_error "hooks: merge_settings_append_hook exige jq (carve-out 1.1.0); use print_paste_block como fallback"
     return 1
   fi
   if [ ! -f "$_hooks_source" ]; then
@@ -201,15 +208,15 @@ merge_settings_loose_usage() {
     return 0
   fi
 
-  _hooks_cmd=$(jq -r '.hooks.PostToolUse[0].hooks[0].command // empty' -- "$_hooks_source" 2>/dev/null)
-  _hooks_timeout=$(jq -r '.hooks.PostToolUse[0].hooks[0].timeout // 5' -- "$_hooks_source" 2>/dev/null)
-  if [ -z "$_hooks_cmd" ]; then
-    log_error "hooks: source $_hooks_source nao tem o formato esperado (hooks.PostToolUse[0].hooks[0].command)"
+  if ! _hooks_group=$(jq -ce --arg ev "$_hooks_event" \
+        '.hooks[$ev][0] | select(.hooks[0].command | type == "string")
+         | {matcher: (.matcher // null), hook: .hooks[0]}' -- "$_hooks_source" 2>/dev/null); then
+    log_error "hooks: source $_hooks_source nao tem o formato esperado (hooks.$_hooks_event[0].hooks[0].command)"
     return 1
   fi
 
   # Caso 2: target existe -> backup defensivo + append idempotente.
-  if ! cp -- "$_hooks_target" "${_hooks_target}.bak"; then
+  if [ "$_hooks_nobak" != 1 ] && ! cp -- "$_hooks_target" "${_hooks_target}.bak"; then
     log_error "hooks: backup de $_hooks_target falhou — abortando sem merge"
     return 1
   fi
@@ -219,21 +226,23 @@ merge_settings_loose_usage() {
     return 1
   }
 
-  if ! jq --arg cmd "$_hooks_cmd" --argjson timeout "$_hooks_timeout" '
-    .hooks.PostToolUse = ((.hooks.PostToolUse // [])
-      | if any(.[]; .matcher == "*") then
+  if ! jq --arg ev "$_hooks_event" --argjson g "$_hooks_group" '
+    ($g.hook.command) as $cmd
+    | def newgroup: (if $g.matcher == null then {} else {matcher: $g.matcher} end) + {hooks: [$g.hook]};
+    .hooks[$ev] = ((.hooks[$ev] // [])
+      | if any(.[]; (.matcher // null) == $g.matcher) then
           map(
-            if .matcher == "*" then
+            if (.matcher // null) == $g.matcher then
               .hooks = (
                 (.hooks // []) as $eh
                 | if ($eh | map(.command) | index($cmd)) then $eh
-                  else $eh + [{"type":"command","command":$cmd,"timeout":$timeout}]
+                  else $eh + [$g.hook]
                   end
               )
             else . end
           )
         else
-          . + [{"matcher":"*","hooks":[{"type":"command","command":$cmd,"timeout":$timeout}]}]
+          . + [newgroup]
         end)
   ' -- "$_hooks_target" > "$_hooks_tmp" 2>/dev/null; then
     log_error "hooks: jq append falhou (JSON invalido em target?)"
@@ -246,8 +255,19 @@ merge_settings_loose_usage() {
     rm -f -- "$_hooks_tmp"
     return 1
   fi
+  return 0
+}
 
-  log_info "hooks: $_hooks_target mesclado com hook opt-in de consumo avulso (backup em ${_hooks_target}.bak)"
+# merge_settings_loose_usage TARGET SOURCE — append do hook OPT-IN de
+# consumo avulso (posttooluse-loose-usage.sh, feature loose-usage-capture
+# task 3.3) no grupo PostToolUse de matcher "*", depois do snippet base.
+merge_settings_loose_usage() {
+  if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    log_error "hooks: merge_settings_loose_usage espera 2 ou 3 argumentos (target, source, [no_backup])"
+    return 2
+  fi
+  merge_settings_append_hook "$1" "$2" PostToolUse "${3:-0}" || return $?
+  log_info "hooks: $1 mesclado com hook opt-in de consumo avulso (backup em ${1}.bak)"
   return 0
 }
 
@@ -384,6 +404,32 @@ _widen_guard_matcher_in() {
   return 0
 }
 
+# _hooks_claude_version_gate -> 0 se o `claude` no PATH e >= 2.1.332
+# (piso do evento PreSkillShellCommand); 1 se detectado e abaixo do piso;
+# 2 se indetectavel. Assinala _HOOKS_CLAUDE_VERSION ("" se indetectavel).
+# Formato observado de `claude --version`: "2.1.332 (Claude Code)".
+_hooks_claude_version_gate() {
+  _HOOKS_CLAUDE_VERSION=""
+  command -v claude >/dev/null 2>&1 || return 2
+  _hcv_raw=$(claude --version 2>/dev/null | sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+  [ -n "$_hcv_raw" ] || return 2
+  _HOOKS_CLAUDE_VERSION=$_hcv_raw
+  _hcv_ma=${_hcv_raw%%.*}
+  _hcv_rest=${_hcv_raw#*.}
+  _hcv_mi=${_hcv_rest%%.*}
+  _hcv_pa=${_hcv_rest#*.}
+  if [ "$_hcv_ma" -ne 2 ]; then
+    [ "$_hcv_ma" -gt 2 ] && return 0
+    return 1
+  fi
+  if [ "$_hcv_mi" -ne 1 ]; then
+    [ "$_hcv_mi" -gt 1 ] && return 0
+    return 1
+  fi
+  [ "$_hcv_pa" -ge 332 ] && return 0
+  return 1
+}
+
 # apply_guard_hooks <src_dir> <dest_claude_root> <dry_run>
 #
 # Provisiona os hooks de execucao 00c num projeto-alvo:
@@ -431,8 +477,8 @@ _widen_guard_matcher_in() {
 #                      trouxe hooks/ nesta instalacao — nao e erro)
 #   error            — falha de I/O (mkdir/cp/merge)
 apply_guard_hooks() {
-  if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
-    log_error "hooks: apply_guard_hooks espera 3 a 5 argumentos (src_dir, dest_claude_root, dry_run, [with_loose_usage], [settings_basename])"
+  if [ "$#" -lt 3 ] || [ "$#" -gt 6 ]; then
+    log_error "hooks: apply_guard_hooks espera 3 a 6 argumentos (src_dir, dest_claude_root, dry_run, [with_loose_usage], [settings_basename], [with_skill_shell])"
     printf '%s' "error"
     return 2
   fi
@@ -448,6 +494,9 @@ apply_guard_hooks() {
   # settings.json versionado do time. Os SCRIPTS continuam em
   # <dest_claude_root>/hooks/ nos dois casos.
   _agh_settings_name=${5:-settings.json}
+  # 6o arg (issue #251): opt-in do registro PreSkillShellCommand -> o mesmo
+  # pretooluse-bash-guard.sh. Default 0. Nunca muda a palavra de estado.
+  _agh_with_skill_shell=${6:-0}
   case "$_agh_settings_name" in
     settings.json|settings.local.json) ;;
     *)
@@ -475,6 +524,8 @@ apply_guard_hooks() {
   fi
 
   _agh_tick_script="$_agh_src/posttooluse-tool-call-tick.sh"
+  _agh_wakeup_script="$_agh_src/sessionstart-wakeup-check.sh"
+  _agh_skill_snippet="$_agh_src/settings.skill-shell-guard.snippet.json"
   _agh_loose_script="$_agh_src/posttooluse-loose-usage.sh"
   _agh_loose_snippet="$_agh_src/settings.loose-usage.snippet.json"
 
@@ -482,6 +533,12 @@ apply_guard_hooks() {
     log_info "[dry-run] guard-hooks: copiaria $_agh_hook_script -> $_agh_hooks_dst/pretooluse-bash-guard.sh"
     if [ -f "$_agh_tick_script" ]; then
       log_info "[dry-run] guard-hooks: copiaria $_agh_tick_script -> $_agh_hooks_dst/posttooluse-tool-call-tick.sh"
+    fi
+    if [ -f "$_agh_wakeup_script" ]; then
+      log_info "[dry-run] guard-hooks: copiaria $_agh_wakeup_script -> $_agh_hooks_dst/sessionstart-wakeup-check.sh"
+    fi
+    if [ "$_agh_with_skill_shell" = 1 ] && [ -f "$_agh_skill_snippet" ]; then
+      log_info "[dry-run] guard-hooks: registraria (append) PreSkillShellCommand -> pretooluse-bash-guard.sh em $_agh_settings_dst (opt-in --with-skill-shell-guard; exige Claude Code >= 2.1.332)"
     fi
     if [ -f "$_agh_hooks_dst/posttooluse-agent-usage.sh" ]; then
       log_info "[dry-run] guard-hooks: removeria o hook aposentado posttooluse-agent-usage.sh (script + registro)"
@@ -539,6 +596,17 @@ apply_guard_hooks() {
     fi
   fi
 
+  # Aviso de onda agendada que nao disparou (issue #253): best-effort como a
+  # metrica — so avisa, nunca e guarda.
+  if [ -f "$_agh_wakeup_script" ]; then
+    if cp -- "$_agh_wakeup_script" "$_agh_hooks_dst/sessionstart-wakeup-check.sh" 2>/dev/null; then
+      chmod +x -- "$_agh_hooks_dst/sessionstart-wakeup-check.sh" 2>/dev/null || :
+      log_info "hooks: sessionstart-wakeup-check.sh provisionado em $_agh_hooks_dst"
+    else
+      log_warn "hooks: cp de sessionstart-wakeup-check.sh falhou — aviso de onda perdida indisponivel (guard intacto)"
+    fi
+  fi
+
   # Hook OPT-IN de consumo avulso: copia do script e best-effort, independe
   # do settings.json e por isso pode rodar aqui. So o MERGE do snippet
   # precisa acontecer DEPOIS do merge base (bloco abaixo) — ver nota la.
@@ -556,10 +624,15 @@ apply_guard_hooks() {
   fi
 
   _agh_state="hooks-only"
+  # 1 quando o merge base desta execucao ja gravou o .bak do original do
+  # operador: os appends seguintes nao o sobrescrevem com estado
+  # intermediario (merge_settings_append_hook NO_BACKUP).
+  _agh_nobak=0
   if [ -f "$_agh_snippet" ]; then
     if detect_jq; then
       if merge_settings "$_agh_settings_dst" "$_agh_snippet"; then
         _agh_state="merged"
+        _agh_nobak=1
       else
         _agh_state="error"
       fi
@@ -569,6 +642,16 @@ apply_guard_hooks() {
     fi
   else
     log_info "hooks: settings.snippet.json ausente em $_agh_src — so hook copiado"
+  fi
+
+  # SessionStart (issue #253): o merge base acima so ADICIONA a chave quando
+  # o projeto ainda nao tem hooks SessionStart; se o operador ja usa o
+  # evento, o `*` do jq faz o array dele vencer e o nosso some calado. O
+  # append idempotente cobre os dois casos (e no-op quando ja registrado).
+  if [ "$_agh_state" = "merged" ] \
+     && jq -e '.hooks.SessionStart[0].hooks[0].command' -- "$_agh_snippet" >/dev/null 2>&1; then
+    merge_settings_append_hook "$_agh_settings_dst" "$_agh_snippet" SessionStart "$_agh_nobak" \
+      || log_warn "hooks: registro do SessionStart (aviso de onda perdida) falhou (demais hooks intactos)"
   fi
 
   # Merge do snippet OPT-IN: OBRIGATORIAMENTE depois do merge base acima.
@@ -583,7 +666,7 @@ apply_guard_hooks() {
   # quando o append (idempotente, por comando) acontece.
   if [ "$_agh_with_loose" = 1 ] && [ -f "$_agh_loose_snippet" ]; then
     if detect_jq; then
-      if merge_settings_loose_usage "$_agh_settings_dst" "$_agh_loose_snippet"; then
+      if merge_settings_loose_usage "$_agh_settings_dst" "$_agh_loose_snippet" "$_agh_nobak"; then
         log_info "hooks: hook opt-in de consumo avulso registrado em $_agh_settings_dst"
       else
         log_warn "hooks: merge do hook opt-in de consumo avulso falhou (demais hooks intactos)"
@@ -593,6 +676,37 @@ apply_guard_hooks() {
     fi
   elif [ "$_agh_with_loose" = 1 ]; then
     log_warn "hooks: settings.loose-usage.snippet.json ausente no catalogo — --with-loose-usage sem registro automatico"
+  fi
+
+  # OPT-IN PreSkillShellCommand (issue #251). Fica fora do default e do
+  # hooks.json do plugin porque, no Claude Code <= 2.1.331, um settings que
+  # nomeia o evento abre um dialogo na inicializacao. Versao detectada abaixo
+  # do piso => nao registra; versao indetectavel (claude fora do PATH, CI)
+  # => registra com aviso (o pior caso e o dialogo, nunca perda de guarda).
+  if [ "$_agh_with_skill_shell" = 1 ]; then
+    if [ ! -f "$_agh_skill_snippet" ]; then
+      log_warn "hooks: settings.skill-shell-guard.snippet.json ausente no catalogo — --with-skill-shell-guard sem efeito"
+    elif ! detect_jq; then
+      print_paste_block "$_agh_settings_dst" "$_agh_skill_snippet"
+    else
+      # if/else: sob `set -e` (cli/cstk) um retorno 1/2 como comando simples
+      # abortaria o install inteiro.
+      if _hooks_claude_version_gate; then _agh_gate=0; else _agh_gate=$?; fi
+      case "$_agh_gate" in
+        1)
+          log_warn "hooks: Claude Code $_HOOKS_CLAUDE_VERSION < 2.1.332 — PreSkillShellCommand NAO registrado (o evento abriria um dialogo na inicializacao). Atualize o Claude Code e rode de novo."
+          ;;
+        *)
+          [ -n "$_HOOKS_CLAUDE_VERSION" ] \
+            || log_warn "hooks: versao do Claude Code indetectavel (claude fora do PATH?) — registrando PreSkillShellCommand; em versao <= 2.1.331 isso abre um dialogo na inicializacao"
+          if merge_settings_append_hook "$_agh_settings_dst" "$_agh_skill_snippet" PreSkillShellCommand "$_agh_nobak"; then
+            log_info "hooks: PreSkillShellCommand registrado em $_agh_settings_dst (shell inline de skills passa pelo bash-guard durante execucao 00c)"
+          else
+            log_warn "hooks: registro do PreSkillShellCommand falhou (demais hooks intactos)"
+          fi
+          ;;
+      esac
+    fi
   fi
 
   _retire_agent_usage_hook "$_agh_dest_root" "$_agh_settings_name"
@@ -668,7 +782,7 @@ apply_guard_hooks() {
 # do time, telemetria da empresa, lint) e preservada, assim como todas as
 # demais chaves do arquivo (permissions, env, ...). Grupos que ficarem sem
 # nenhum hook sao podados, e `.hooks` inteiro so some se ficar vazio.
-_HOOKS_CLASSIC_RE='/\.claude/hooks/(pretooluse-bash-guard|posttooluse-tool-call-tick|posttooluse-agent-usage|posttooluse-loose-usage)\.sh$'
+_HOOKS_CLASSIC_RE='/\.claude/hooks/(pretooluse-bash-guard|posttooluse-tool-call-tick|posttooluse-agent-usage|posttooluse-loose-usage|sessionstart-wakeup-check)\.sh$'
 
 # _hooks_classic_count SETTINGS -> imprime quantas entradas de hook do
 # runtime 00c existem no arquivo (0 se ausente/ilegivel/JSON invalido).
@@ -791,11 +905,13 @@ cstk hooks — provisiona (install) e diagnostica (status) os hooks do runtime 0
 
 USO:
   cstk hooks install [--project-path PATH] [--catalog DIR] [--dry-run]
-                      [--with-loose-usage] [--remove-classic] [--local]
+                      [--with-loose-usage] [--with-skill-shell-guard]
+                      [--remove-classic] [--local]
   cstk hooks status  [--project-path PATH]
 
-Copia pretooluse-bash-guard.sh + posttooluse-tool-call-tick.sh para
-<PATH>/.claude/hooks/ e mescla o bloco de registro em
+Copia pretooluse-bash-guard.sh + posttooluse-tool-call-tick.sh +
+sessionstart-wakeup-check.sh para <PATH>/.claude/hooks/ e mescla o bloco de
+registro em
 <PATH>/.claude/settings.json (via jq; sem jq, imprime o bloco para colagem
 manual). Remove o hook aposentado posttooluse-agent-usage.sh (script +
 registro) se um provisionamento antigo o deixou no projeto.
@@ -840,6 +956,20 @@ settings.json do projeto, os dois caminhos ficam ativos ao mesmo tempo;
 o comando entao PERGUNTA se pode remover o registro classico. Remove
 apenas as entradas dos hooks 00c — hooks de terceiros e demais chaves do
 arquivo sao preservados — e grava backup em settings.json.bak-pre-dedup.
+
+--with-skill-shell-guard (opt-in, default DESLIGADA; Claude Code >= 2.1.332):
+registra tambem o evento PreSkillShellCommand apontando para o mesmo
+pretooluse-bash-guard.sh. Durante execucao 00c ativa, o comando shell
+inline de uma skill/command (!`<cmd>`) passa pelas mesmas regras do
+bash-guard antes de rodar; recusado, a skill carrega sem a saida dele. Fora
+de execucao ativa, nada muda. Nao entra no default porque o Claude Code
+<= 2.1.331 abre um dialogo na inicializacao quando um settings nomeia o
+evento: versao detectada abaixo do piso = nao registra.
+
+sessionstart-wakeup-check.sh (sempre provisionado): ao abrir uma sessao
+NOVA no projeto, avisa se uma onda agendada de agente-00c/feature-00c nao
+disparou (o agendamento vive na sessao que o criou) e indica o resume. So
+avisa; nunca retoma nem escreve no state.
 
 --remove-classic: remove sem perguntar (script/CI). Sem TTY e sem essa
 flag, o bloco e MANTIDO com aviso: settings.json e do operador e nao e
@@ -900,7 +1030,16 @@ _hooks_status_main() {
 
   _hs_dup=0
   _hs_none=0
-  for _hs_hook in pretooluse-bash-guard.sh posttooluse-tool-call-tick.sh posttooluse-loose-usage.sh; do
+  # Por hook: veio no hooks.json do plugin? e obrigatorio (guarda/metrica)?
+  # loose-usage e opt-in e nunca vem no plugin; o aviso de SessionStart
+  # (issue #253) vem no plugin mas nao e guarda — projeto provisionado antes
+  # dele nao conta como "sem guarda".
+  for _hs_hook in pretooluse-bash-guard.sh posttooluse-tool-call-tick.sh sessionstart-wakeup-check.sh posttooluse-loose-usage.sh; do
+    case "$_hs_hook" in
+      posttooluse-loose-usage.sh) _hs_in_plugin=0; _hs_required=0; _hs_tag=" (opt-in)" ;;
+      sessionstart-wakeup-check.sh) _hs_in_plugin=1; _hs_required=0; _hs_tag=" (aviso)" ;;
+      *) _hs_in_plugin=1; _hs_required=1; _hs_tag="" ;;
+    esac
     if [ -f "$_hs_dest/hooks/$_hs_hook" ]; then _hs_script="present"; else _hs_script="missing"; fi
     _hs_in_p=0; _hs_in_l=0
     [ -f "$_hs_settings" ] && grep -Fq -- "$_hs_hook" "$_hs_settings" 2>/dev/null && _hs_in_p=1
@@ -909,19 +1048,29 @@ _hooks_status_main() {
       _hs_reg="both"; _hs_dup=$((_hs_dup + 1))
     elif [ "$_hs_in_p" = 1 ]; then _hs_reg="settings.json"
     elif [ "$_hs_in_l" = 1 ]; then _hs_reg="settings.local.json"
-    elif [ "$_hs_plugin" = 1 ] && [ "$_hs_hook" != "posttooluse-loose-usage.sh" ]; then _hs_reg="plugin"
+    elif [ "$_hs_plugin" = 1 ] && [ "$_hs_in_plugin" = 1 ]; then _hs_reg="plugin"
     else
       _hs_reg="none"
-      [ "$_hs_hook" != "posttooluse-loose-usage.sh" ] && _hs_none=$((_hs_none + 1))
+      [ "$_hs_required" = 1 ] && _hs_none=$((_hs_none + 1))
     fi
-    if [ "$_hs_plugin" = 1 ] && [ "$_hs_hook" != "posttooluse-loose-usage.sh" ] \
+    if [ "$_hs_plugin" = 1 ] && [ "$_hs_in_plugin" = 1 ] \
        && { [ "$_hs_in_p" = 1 ] || [ "$_hs_in_l" = 1 ]; }; then
       _hs_reg="$_hs_reg+plugin"; _hs_dup=$((_hs_dup + 1))
     fi
-    _hs_tag=""
-    [ "$_hs_hook" = "posttooluse-loose-usage.sh" ] && _hs_tag=" (opt-in)"
     printf '  %-32s script=%-7s registro=%s%s\n' "$_hs_hook" "$_hs_script" "$_hs_reg" "$_hs_tag"
   done
+
+  # PreSkillShellCommand (issue #251, opt-in): mesmo script do guard, entao o
+  # grep por nome acima nao distingue — olha a chave do evento.
+  _hs_ssg_p=0; _hs_ssg_l=0
+  [ -f "$_hs_settings" ] && jq -e '.hooks.PreSkillShellCommand | length > 0' "$_hs_settings" >/dev/null 2>&1 && _hs_ssg_p=1
+  [ -f "$_hs_local" ] && jq -e '.hooks.PreSkillShellCommand | length > 0' "$_hs_local" >/dev/null 2>&1 && _hs_ssg_l=1
+  if [ "$_hs_ssg_p" = 1 ] && [ "$_hs_ssg_l" = 1 ]; then _hs_ssg="both"
+  elif [ "$_hs_ssg_p" = 1 ]; then _hs_ssg="settings.json"
+  elif [ "$_hs_ssg_l" = 1 ]; then _hs_ssg="settings.local.json"
+  else _hs_ssg="none"
+  fi
+  printf '  %-32s registro=%s (opt-in --with-skill-shell-guard)\n' "PreSkillShellCommand" "$_hs_ssg"
 
   if [ "$_hs_dup" -gt 0 ]; then
     log_warn "hooks status: $_hs_dup hook(s) registrados em MAIS de um lugar — cada tool call e contada em dobro. Rode 'cstk hooks install' (ou --local) no projeto: ele oferece remover o registro redundante."
@@ -954,6 +1103,7 @@ hooks_main() {
   _hooks_catalog="${HOME:?HOME nao setado}/.claude"
   _hooks_dry_run=0
   _hooks_with_loose=0
+  _hooks_with_skill_shell=0
   _hooks_remove_classic=0
   _hooks_settings_name="settings.json"
 
@@ -969,6 +1119,7 @@ hooks_main() {
       --catalog=*) _hooks_catalog=${1#--catalog=}; shift ;;
       --dry-run) _hooks_dry_run=1; shift ;;
       --with-loose-usage) _hooks_with_loose=1; shift ;;
+      --with-skill-shell-guard) _hooks_with_skill_shell=1; shift ;;
       --remove-classic) _hooks_remove_classic=1; shift ;;
       --local) _hooks_settings_name="settings.local.json"; shift ;;
       -h|--help) _hooks_print_help; return 0 ;;
@@ -1011,6 +1162,9 @@ hooks_main() {
   if plugin_enabled cstk; then
     if plugin_hooks_present cstk; then
       log_warn "hooks install: plugin 'cstk' habilitado e ja provê hooks/hooks.json — pulando provisionamento classico (dedup, plugin vence)"
+      if [ "$_hooks_with_skill_shell" = 1 ]; then
+        log_warn "hooks install: --with-skill-shell-guard nao se aplica com o plugin: o hooks.json do plugin nao registra PreSkillShellCommand (abriria um dialogo no Claude Code <= 2.1.331) e o registro classico duplicaria a guarda do plugin."
+      fi
       # Dedup ATIVO: havendo registro classico pre-existente, oferece a
       # remocao em vez de so mandar o operador editar settings.json a mao.
       _hooks_dedup_classic "$_hooks_dest" "$_hooks_dry_run" "$_hooks_remove_classic"
@@ -1022,7 +1176,7 @@ hooks_main() {
     fi
   fi
 
-  _hooks_state=$(apply_guard_hooks "$_hooks_src" "$_hooks_dest" "$_hooks_dry_run" "$_hooks_with_loose" "$_hooks_settings_name")
+  _hooks_state=$(apply_guard_hooks "$_hooks_src" "$_hooks_dest" "$_hooks_dry_run" "$_hooks_with_loose" "$_hooks_settings_name" "$_hooks_with_skill_shell")
 
   case "$_hooks_state" in
     merged)

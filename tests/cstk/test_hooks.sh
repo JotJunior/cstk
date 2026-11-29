@@ -926,7 +926,7 @@ EOF
 # _n_hooks_cstk FILE -> quantas entradas 00c restam no settings.json.
 _n_hooks_cstk() {
   jq '[ (.hooks // {}) | to_entries[] | .value[]? | .hooks[]?
-        | select((.command // "") | test("/\\.claude/hooks/(pretooluse-bash-guard|posttooluse-tool-call-tick|posttooluse-agent-usage|posttooluse-loose-usage)\\.sh$")) ] | length' "$1" 2>/dev/null
+        | select((.command // "") | test("/\\.claude/hooks/(pretooluse-bash-guard|posttooluse-tool-call-tick|posttooluse-agent-usage|posttooluse-loose-usage|sessionstart-wakeup-check)\\.sh$")) ] | length' "$1" 2>/dev/null
 }
 
 scenario_dedup_remove_classic_sem_prompt() {
@@ -1127,10 +1127,10 @@ scenario_local_registra_em_settings_local_e_preserva_settings_json() {
     || { _fail "settings.json do time foi tocado" "$(cat "$_proj/.claude/settings.json")"; return 1; }
   [ -f "$_proj/.claude/settings.json.bak" ] \
     && { _fail "settings.json.bak criado" "--local nao pode sujar o git status do cliente"; return 1; }
-  # Registro (2 obrigatorios + opt-in) no arquivo local.
+  # Registro (2 obrigatorios + aviso SessionStart + opt-in) no arquivo local.
   [ -f "$_proj/.claude/settings.local.json" ] || { _fail "settings.local.json ausente" ""; return 1; }
-  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "3" ] \
-    || { _fail "registro local" "esperado 3 entradas 00c, obtido $(_n_hooks_cstk "$_proj/.claude/settings.local.json")"; return 1; }
+  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "4" ] \
+    || { _fail "registro local" "esperado 4 entradas 00c, obtido $(_n_hooks_cstk "$_proj/.claude/settings.local.json")"; return 1; }
   # Scripts continuam em .claude/hooks/ (o registro local aponta para la).
   for _h in pretooluse-bash-guard.sh posttooluse-tool-call-tick.sh posttooluse-loose-usage.sh; do
     [ -x "$_proj/.claude/hooks/$_h" ] || { _fail "hook ausente" "$_h"; return 1; }
@@ -1151,7 +1151,7 @@ scenario_local_idempotente() {
   _hooks_main_run install --project-path "$_proj" --catalog "$_cat" --local
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "2a run exit" "$_CAPTURED_EXIT"; return 1; }
   _n2=$(_n_hooks_cstk "$_proj/.claude/settings.local.json")
-  [ "$_n1" = "2" ] && [ "$_n1" = "$_n2" ] \
+  [ "$_n1" = "3" ] && [ "$_n1" = "$_n2" ] \
     || { _fail "idempotencia" "entradas 00c: $_n1 -> $_n2 (esperado 2 -> 2)"; return 1; }
   [ -e "$_proj/.claude/settings.json" ] \
     && { _fail "settings.json criado" "--local nunca deve criar settings.json"; return 1; }
@@ -1193,7 +1193,7 @@ scenario_local_dedup_sem_tty_avisa_e_mantem_settings_json() {
   assert_stderr_contains "ainda registra o hook aposentado" || return 1
   grep -q 'pretooluse-bash-guard.sh' "$_proj/.claude/settings.json" \
     || { _fail "settings.json alterado sem confirmacao" "bloco classico da guarda removido"; return 1; }
-  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "2" ] \
+  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "3" ] \
     || { _fail "registro local" "esperado 2, obtido $(_n_hooks_cstk "$_proj/.claude/settings.local.json")"; return 1; }
   return 0
 }
@@ -1214,7 +1214,7 @@ scenario_local_dedup_remove_classic_limpa_settings_json_preservando_terceiros() 
     "$_proj/.claude/settings.json" >/dev/null \
     || { _fail "hooks de terceiros/chaves perdidos" "$(cat "$_proj/.claude/settings.json")"; return 1; }
   [ -f "$_proj/.claude/settings.json.bak-pre-dedup" ] || { _fail "backup" "backup nao gravado"; return 1; }
-  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "2" ] \
+  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "3" ] \
     || { _fail "registro local" "esperado 2"; return 1; }
   return 0
 }
@@ -1229,9 +1229,9 @@ scenario_classico_sobre_local_avisa_duplicidade() {
   _hooks_main_run install --project-path "$_proj" --catalog "$_cat" --local
   _hooks_main_run install --project-path "$_proj" --catalog "$_cat" </dev/null
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
-  assert_stderr_contains "settings.local.json ainda registra 2 hook(s) 00c" || return 1
+  assert_stderr_contains "settings.local.json ainda registra 3 hook(s) 00c" || return 1
   assert_stderr_contains "duplicidade com o registro em settings.json" || return 1
-  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "2" ] \
+  [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "3" ] \
     || { _fail "settings.local.json alterado sem confirmacao" ""; return 1; }
   return 0
 }
@@ -1244,7 +1244,7 @@ scenario_sem_local_comportamento_identico() {
   mkdir -p "$_proj"
   _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT"; return 1; }
-  [ "$(_n_hooks_cstk "$_proj/.claude/settings.json")" = "2" ] || { _fail "settings.json" "esperado 2"; return 1; }
+  [ "$(_n_hooks_cstk "$_proj/.claude/settings.json")" = "3" ] || { _fail "settings.json" "esperado 3"; return 1; }
   [ -e "$_proj/.claude/settings.local.json" ] && { _fail "settings.local.json criado sem --local" ""; return 1; }
   return 0
 }
@@ -1308,6 +1308,155 @@ scenario_status_flag_desconhecida_exit2() {
   _hooks_main_run status --xyz
   [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
   assert_stderr_contains "flag desconhecida" || return 1
+}
+
+# ==== SessionStart: aviso de onda agendada que nao disparou (issue #253) ====
+
+scenario_install_registra_sessionstart_startup() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-ss"
+  mkdir -p "$_proj"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  [ -x "$_proj/.claude/hooks/sessionstart-wakeup-check.sh" ] || { _fail "script ausente" ""; return 1; }
+  jq -e '[.hooks.SessionStart[] | select(.matcher == "startup") | .hooks[]
+          | select(.command | endswith("/.claude/hooks/sessionstart-wakeup-check.sh"))] | length == 1' \
+    "$_proj/.claude/settings.json" >/dev/null \
+    || { _fail "SessionStart nao registrado" "$(cat "$_proj/.claude/settings.json")"; return 1; }
+  # Sem o opt-in, o evento PreSkillShellCommand NAO aparece.
+  jq -e 'has("hooks") and (.hooks | has("PreSkillShellCommand") | not)' "$_proj/.claude/settings.json" >/dev/null \
+    || { _fail "PreSkillShellCommand registrado sem opt-in" ""; return 1; }
+}
+
+# O `*` do jq faria o array SessionStart do operador vencer e o nosso sumir
+# calado: o append preserva os dois, sem duplicar em reinstalacao.
+scenario_install_appenda_sessionstart_com_hook_proprio() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-ss-own"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"./time-hook.sh"}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  jq -e '[.hooks.SessionStart[] | .hooks[] | .command] as $c
+         | ($c | index("./time-hook.sh")) != null
+           and ([$c[] | select(endswith("sessionstart-wakeup-check.sh"))] | length == 1)' \
+    "$_proj/.claude/settings.json" >/dev/null \
+    || { _fail "append SessionStart" "$(jq -c .hooks.SessionStart "$_proj/.claude/settings.json")"; return 1; }
+}
+
+# O merge base grava o original do operador em settings.json.bak; os appends
+# que vem depois (SessionStart, opt-ins) nao podem sobrescrever esse backup
+# com o estado intermediario.
+scenario_install_bak_guarda_o_original_do_operador() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-bak"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"permissions":{"allow":["Bash(ls:*)"]}}' > "$_proj/.claude/settings.json"
+  cp "$_proj/.claude/settings.json" "$TMPDIR_TEST/settings.orig"
+  capture env PATH="$(_claude_stub_path 2.1.332)" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard --with-loose-usage
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  cmp -s "$_proj/.claude/settings.json.bak" "$TMPDIR_TEST/settings.orig" \
+    || { _fail ".bak nao e o original" "$(cat "$_proj/.claude/settings.json.bak")"; return 1; }
+}
+
+# ==== --with-skill-shell-guard: PreSkillShellCommand opt-in (issue #251) ====
+
+# _claude_stub_path VERSION -> PATH com um `claude` falso que responde
+# "<VERSION> (Claude Code)" a --version, antes do PATH atual.
+_claude_stub_path() {
+  _csp="$TMPDIR_TEST/claude-stub-$1"
+  mkdir -p "$_csp"
+  printf '#!/bin/sh\necho "%s (Claude Code)"\n' "$1" > "$_csp/claude"
+  chmod +x "$_csp/claude"
+  printf '%s:%s' "$_csp" "$PATH"
+}
+
+_skill_shell_entries() {
+  jq '[.hooks.PreSkillShellCommand[]? | select(.matcher == "Bash|PowerShell") | .hooks[]
+       | select((.command | endswith("/.claude/hooks/pretooluse-bash-guard.sh")) and .onFailure == "block")] | length' "$1" 2>/dev/null
+}
+
+scenario_skill_shell_guard_registra_em_versao_suportada() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-ssg-ok"
+  mkdir -p "$_proj"
+  _p=$(_claude_stub_path 2.1.332)
+  capture env PATH="$_p" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  [ "$(_skill_shell_entries "$_proj/.claude/settings.json")" = "1" ] \
+    || { _fail "PreSkillShellCommand" "$(cat "$_proj/.claude/settings.json")"; return 1; }
+  assert_stderr_contains "PreSkillShellCommand registrado" || return 1
+  # Idempotente.
+  capture env PATH="$_p" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard
+  [ "$(_skill_shell_entries "$_proj/.claude/settings.json")" = "1" ] \
+    || { _fail "duplicou" "$(jq -c .hooks.PreSkillShellCommand "$_proj/.claude/settings.json")"; return 1; }
+}
+
+scenario_skill_shell_guard_recusa_versao_antiga() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-ssg-old"
+  mkdir -p "$_proj"
+  capture env PATH="$(_claude_stub_path 2.1.331)" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0 (opt-in nunca derruba o install): $_CAPTURED_STDERR"; return 1; }
+  jq -e '.hooks | has("PreSkillShellCommand") | not' "$_proj/.claude/settings.json" >/dev/null \
+    || { _fail "registrou em versao antiga" ""; return 1; }
+  assert_stderr_contains "2.1.331 < 2.1.332" || return 1
+  [ -x "$_proj/.claude/hooks/pretooluse-bash-guard.sh" ] || { _fail "guard obrigatorio" "ausente"; return 1; }
+}
+
+scenario_skill_shell_guard_versao_indetectavel_registra_com_aviso() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-ssg-nover"
+  mkdir -p "$_proj"
+  _shim=$(_make_shim_path)
+  ln -sf "$(command -v jq)" "$_shim/jq"
+  capture env PATH="$_shim" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  [ "$(_skill_shell_entries "$_proj/.claude/settings.json")" = "1" ] || { _fail "nao registrou" ""; return 1; }
+  assert_stderr_contains "versao do Claude Code indetectavel" || return 1
+}
+
+scenario_status_mostra_sessionstart_e_skill_shell() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-status-ss"
+  mkdir -p "$_proj"
+  capture env PATH="$(_claude_stub_path 2.1.332)" sh -c '. "$CSTK_LIB/hooks.sh" && hooks_main "$@"' _ \
+    install --project-path "$_proj" --catalog "$_cat" --with-skill-shell-guard
+  _hooks_main_run status --project-path "$_proj"
+  printf '%s\n' "$_CAPTURED_STDOUT" | grep -E "^  sessionstart-wakeup-check.sh +script=present +registro=settings.json \(aviso\)" >/dev/null \
+    || { _fail "linha sessionstart" "$_CAPTURED_STDOUT"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDOUT" | grep -E "^  PreSkillShellCommand +registro=settings.json" >/dev/null \
+    || { _fail "linha PreSkillShellCommand" "$_CAPTURED_STDOUT"; return 1; }
+}
+
+# Projeto provisionado antes do SessionStart existir: o aviso nao e guarda,
+# entao o status nao acusa "guarda NAO esta enforced".
+scenario_status_sem_sessionstart_nao_acusa_guarda_ausente() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _proj="$TMPDIR_TEST/proj-status-legacy"
+  mkdir -p "$_proj/.claude/hooks"
+  : > "$_proj/.claude/hooks/pretooluse-bash-guard.sh"
+  : > "$_proj/.claude/hooks/posttooluse-tool-call-tick.sh"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pretooluse-bash-guard.sh"}]}],"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-tool-call-tick.sh"}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  _hooks_main_run status --project-path "$_proj"
+  printf '%s\n' "$_CAPTURED_STDOUT" | grep -E "^  sessionstart-wakeup-check.sh +script=missing +registro=none \(aviso\)" >/dev/null \
+    || { _fail "linha sessionstart" "$_CAPTURED_STDOUT"; return 1; }
+  case "$_CAPTURED_STDERR" in *"sem registro algum"*) _fail "acusou guarda ausente" "$_CAPTURED_STDERR"; return 1 ;; esac
 }
 
 run_all_scenarios

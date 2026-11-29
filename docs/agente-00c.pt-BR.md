@@ -81,7 +81,13 @@ de etapas.
   `state-ondas.sh wakeup-check --state-dir <SD>` (rodado também no início
   de todo resume) reporta `missed (...)` + `DIAG|warning|wave-wakeup-missed`
   quando esse horário passou sem onda nova. Só reporta; nunca retoma nada
-  sozinho.
+  sozinho. Desde a issue #253 um hook `SessionStart`
+  (`sessionstart-wakeup-check.sh`, no `hooks.json` do plugin e no snippet
+  clássico, matcher `startup`) roda essa checagem quando uma sessão NOVA
+  abre no projeto e mostra o aviso com o comando de retomada, sem depender
+  de alguém lembrar de olhar. Fica em silêncio no `claude --resume` (onde o
+  agendamento original ainda dispara). Projeto provisionado antes dele o
+  recebe no próximo `cstk hooks install`.
 - **Sem observabilidade nativa de tokens consumidos**: o orçamento de
   sessão usa proxies (tool calls da onda, wallclock, tamanho do estado).
 - **Sem `git push` cru, sem deploy externo, sem `sudo`**: por constituição da
@@ -357,6 +363,20 @@ esquema de URL) eram **advisory**. Três frentes passaram a ser **enforced**
    `REGRA_VIOLADA`). Sessões manuais do operador ficam intactas. Decisões
    auditáveis em `.claude/enforcement-log.jsonl` (scrub de segredos antes
    de truncar).
+   **Opt-in: shell inline de skill** (`cstk hooks install
+   --with-skill-shell-guard`, Claude Code >= 2.1.332, issue #251): registra
+   o evento `PreSkillShellCommand` para o mesmo script, então o comando
+   shell inline que uma skill ou command roda ao carregar (`` !`<cmd>` ``)
+   passa pelas mesmas regras do `bash-guard.sh` durante uma execução ativa.
+   Recusado, o comando não roda; a skill carrega e o Claude lê
+   `[not run: blocked by hook: <motivo>]` no lugar. A linha do log usa
+   `source: "preskillshell-bash-guard"` mais `skill_command`. Fica fora do
+   default e do `hooks.json` do plugin porque o Claude Code <= 2.1.331 abre
+   um diálogo na inicialização quando um settings nomeia o evento; versão
+   detectada abaixo do piso não é registrada. As skills do próprio cstk não
+   usam shell inline, então isso só importa para skills de terceiros, e um
+   comando inline que pede permissão nem roda no carregamento (o Claude o
+   executa pela tool Bash, já coberta pelo `PreToolUse`).
 2. **`cstk serve` fail-closed por padrão**: ausência de `.sha256` do pacote
    bloqueia (`unverifiable-blocked`); bypass explícito e auditado via
    `--allow-unverified`/`CSTK_SERVE_ALLOW_UNVERIFIED=1`; divergência de

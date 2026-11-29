@@ -610,6 +610,13 @@ _is_internal_test() {
       # esta fora do escaneio por convencao. Existence-guarded.
       [ -f "$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/hooks/posttooluse-loose-usage.sh" ] && return 0
       return 1 ;;
+    test_sessionstart-wakeup-check.sh)
+      # cobre plugins/cstk/skills/agente-00c-runtime/hooks/sessionstart-wakeup-check.sh
+      # (hook SessionStart que avisa onda agendada que nao disparou, issue
+      # #253) — mesma razao dos casos acima: hooks/ esta fora do escaneio
+      # por convencao. Existence-guarded.
+      [ -f "$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/hooks/sessionstart-wakeup-check.sh" ] && return 0
+      return 1 ;;
     test_statusline-plan-usage.sh)
       # cobre plugins/cstk/skills/agente-00c-runtime/hooks/statusline-plan-usage.sh
       # (entry-point de statusLine.command que captura o gauge de plano —
