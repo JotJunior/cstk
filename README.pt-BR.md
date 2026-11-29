@@ -143,7 +143,7 @@ descartados antes de tocar o disco.
 │   ├── cstk/                    # Plugin default (entrada "cstk" no marketplace)
 │   │   ├── commands/            # Os 7 slash commands /agente-00c*, /feature-00c*, /roadmap-wave
 │   │   ├── agents/              # Orquestradores, clarify asker/answerer, data-veracity
-│   │   ├── hooks/hooks.json     # 2 guard hooks enforced (bash-guard, tool-call-tick)
+│   │   ├── hooks/hooks.json     # 2 guard hooks enforced (bash-guard, tool-call-tick) + aviso de onda perdida (SessionStart)
 │   │   ├── .mcp.json            # registra o servidor MCP cstk-state (sobe sozinho no caminho plugin)
 │   │   ├── mcp/state-server/    # fonte do servidor MCP (Node/TS, stdio) — viaja DENTRO do plugin
 │   │   ├── evals/               # suite do `claude plugin eval` (gerada dos triggers.jsonl das skills)
@@ -369,7 +369,8 @@ binário `cstk`, sem clone, sem bootstrap via `curl`:
 
 Habilite o plugin e abra uma sessão nova em qualquer projeto — as skills, os
 7 commands `/agente-00c*`/`/feature-00c*`/`/roadmap-wave` e os guard hooks enforced
-(`pretooluse-bash-guard`, `posttooluse-tool-call-tick`) ativam
+(`pretooluse-bash-guard`, `posttooluse-tool-call-tick`) mais o aviso de
+onda perdida `sessionstart-wakeup-check` ativam
 automaticamente, **sem** o passo
 `cstk hooks install` (confirmado empiricamente — ver
 [`docs/specs/_archived/2026-08-08-claude-plugin-packaging/spec.md`](docs/specs/_archived/2026-08-08-claude-plugin-packaging/spec.md)
@@ -468,9 +469,11 @@ Detalhes: [docs/specs/cstk-jira/quickstart.md](docs/specs/cstk-jira/quickstart.m
 
 ### Hooks do runtime 00c (`cstk hooks`)
 
-Os dois hooks do runtime 00c — `pretooluse-bash-guard.sh` (guarda
-fail-closed de Bash) e `posttooluse-tool-call-tick.sh` (métrica de tool calls
-por onda) — só rodam num projeto-alvo
+Os hooks do runtime 00c — `pretooluse-bash-guard.sh` (guarda
+fail-closed de Bash), `posttooluse-tool-call-tick.sh` (métrica de tool calls
+por onda) e `sessionstart-wakeup-check.sh` (numa sessão nova, avisa que uma
+onda agendada não disparou e indica o comando de retomada; nunca retoma) —
+só rodam num projeto-alvo
 depois de copiados para `.claude/hooks/` **e** registrados em
 `.claude/settings.json`.
 
@@ -485,6 +488,7 @@ cstk hooks install --dry-run          # mostra o plano sem escrever
 cstk hooks install --project-path ../outro-projeto
 cstk hooks install --remove-classic   # deduplica contra o plugin, sem prompt
 cstk hooks install --local            # registra em settings.local.json (repos de terceiros)
+cstk hooks install --with-skill-shell-guard  # opt-in: shell inline de skill passa pelo bash-guard (Claude Code >= 2.1.332)
 cstk hooks status                     # read-only: onde cada hook esta registrado?
 ```
 

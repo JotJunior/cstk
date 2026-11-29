@@ -28,6 +28,21 @@
 # Caso 2 (bloqueado, por regra ou por falha do mecanismo): exit 0 + stdout
 #   {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"<PREFIXO>: <motivo>"}}
 #
+# Evento PreSkillShellCommand (issue #251, Claude Code >= 2.1.332, opt-in via
+# `cstk hooks install --with-skill-shell-guard`): o MESMO script e registrado
+# para o comando shell inline (`!`<cmd>``) que uma skill/command executa ao
+# carregar. Contrato observado (spike com `claude -p` 2.1.332, 2026-11-28 +
+# https://code.claude.com/docs/en/hooks#preskillshellcommand): stdin traz os
+# mesmos `cwd`/`tool_name` (Bash|PowerShell)/`tool_input.command` do
+# PreToolUse, mais `hook_event_name`="PreSkillShellCommand", `command_name`
+# (skill que carrega) e `command_source`. A recusa usa o mesmo JSON
+# `permissionDecision:"deny"` (o harness aceita hookEventName PreToolUse ou
+# PreSkillShellCommand) e o modelo le `[not run: blocked by hook: <motivo>]`
+# no lugar da saida. A unica diferenca de comportamento e a trilha: o log
+# grava `source:"preskillshell-bash-guard"` + `skill_command`. Comando inline
+# que pede permissao NAO roda no carregamento (vira instrucao para o modelo,
+# que o executa pela tool Bash — ja coberta pelo PreToolUse).
+#
 # Resolucao de bash-guard.sh/secrets-filter.sh (gap nao coberto pelos
 # artefatos de /plan — resolvido aqui, task 2.1): o hook e provisionado
 # standalone em <projeto>/.claude/hooks/ (data-model.md GuardHookRegistration),
@@ -74,6 +89,11 @@ _PBG_SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || _PBG_S
 # de caminho do projeto — state-dir, whitelist, enforcement-log, catalogo
 # `project` — usa ESTA variavel, nunca `_PBG_CWD` cru.
 _PBG_SCOPE=""
+# Evento do harness que disparou o hook (issue #251). Default PreToolUse
+# (inclusive nos denies emitidos antes do parsing); so hook_event_name
+# "PreSkillShellCommand" muda o rotulo do deny e do log.
+_PBG_EVENT="PreToolUse"
+_PBG_SKILL_CMD=""
 
 # Bootstrap: localizar+sourcear `_resolve-root.sh` (feature
 # claude-plugin-packaging, task 3.2.1). Ordem B (sibling -> plugin ->
@@ -257,8 +277,8 @@ _pbg_emit_deny() {
   _pbg_prefix=$1
   _pbg_motivo=$2
   if _pbg_has_jq; then
-    jq -n --arg reason "$_pbg_prefix: $_pbg_motivo" \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason}}' \
+    jq -n --arg reason "$_pbg_prefix: $_pbg_motivo" --arg ev "$_PBG_EVENT" \
+      '{hookSpecificOutput:{hookEventName:$ev,permissionDecision:"deny",permissionDecisionReason:$reason}}' \
       2>/dev/null
   else
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s: %s"}}\n' \
@@ -366,8 +386,20 @@ _pbg_write_log() {
     _pbg_safe_cmd="[secrets-filter indisponivel - comando omitido por seguranca]"
   fi
 
+  _pbg_source="pretooluse-bash-guard"
+  _pbg_skill=""
+  if [ "$_PBG_EVENT" = "PreSkillShellCommand" ]; then
+    _pbg_source="preskillshell-bash-guard"
+    # Nome da skill vem do harness, mas e texto livre de terceiro: mesma
+    # ordem scrub-antes-de-truncar do campo command.
+    if [ -n "$_pbg_sf" ] && [ -n "$_PBG_SKILL_CMD" ]; then
+      _pbg_skill=$(printf '%s' "$_PBG_SKILL_CMD" | "$_pbg_sf" scrub 2>/dev/null | cut -c1-200) || _pbg_skill=""
+    fi
+  fi
+
   _pbg_line=$(jq -nc \
-    --arg source "pretooluse-bash-guard" \
+    --arg source "$_pbg_source" \
+    --arg skill "$_pbg_skill" \
     --arg ts "$_pbg_ts" \
     --arg outcome "$_pbg_outcome" \
     --arg command "$_pbg_safe_cmd" \
@@ -379,7 +411,10 @@ _pbg_write_log() {
       reason: (if $reason == "" then null else $reason end),
       category: (if $category == "" then null else $category end),
       detected_execution: (if $dexec == "" then null else $dexec end),
-      detected_execution_path: (if $dpath == "" then null else $dpath end)}' \
+      detected_execution_path: (if $dpath == "" then null else $dpath end)}
+     + (if $source == "preskillshell-bash-guard"
+        then {skill_command: (if $skill == "" then null else $skill end)}
+        else {} end)' \
     2>/dev/null) || return 0
 
   # Raiz de escopo resolvida (nunca o cwd cru): sem isso, uma tool call
@@ -413,6 +448,10 @@ if ! _PBG_CWD=$(printf '%s' "$_PBG_INPUT" | jq -r '.cwd // ""' 2>/dev/null); the
 fi
 _PBG_TOOL_NAME=$(printf '%s' "$_PBG_INPUT" | jq -r '.tool_name // ""' 2>/dev/null) || _PBG_TOOL_NAME=""
 _PBG_CMD=$(printf '%s' "$_PBG_INPUT" | jq -r '.tool_input.command // ""' 2>/dev/null) || _PBG_CMD=""
+if [ "$(printf '%s' "$_PBG_INPUT" | jq -r '.hook_event_name // ""' 2>/dev/null)" = "PreSkillShellCommand" ]; then
+  _PBG_EVENT="PreSkillShellCommand"
+  _PBG_SKILL_CMD=$(printf '%s' "$_PBG_INPUT" | jq -r '.command_name // ""' 2>/dev/null) || _PBG_SKILL_CMD=""
+fi
 
 if [ -z "$_PBG_CWD" ]; then
   _pbg_emit_deny "MECANISMO_FALHOU" "campo cwd ausente no payload do harness"

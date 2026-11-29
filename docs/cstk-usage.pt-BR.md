@@ -116,6 +116,43 @@ de prompt/conversa no schema. Diretório/arquivos do sidecar usam permissão
 restritiva (`chmod 700` em diretórios, `chmod 600` em arquivos), mesma
 postura do `knowledge.db`.
 
+### Por que spans de trace por requisição não são fonte (issue #252)
+
+O Claude Code 2.1.331 adicionou `gen_ai.usage.*` aos spans de trace
+`claude_code.llm_request`. Um spike na 2.1.332 (2026-11-28, `claude -p`
+exportando OTLP `http/json` para um receptor local, com
+`CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` e
+`OTEL_TRACES_EXPORTER=otlp`) observou um span `claude_code.interaction` e
+um `claude_code.llm_request` por chamada, este com `model`,
+`gen_ai.response.model`, `input_tokens`, `output_tokens`,
+`cache_read_tokens`, `cache_creation_tokens`, `gen_ai.usage.input_tokens`
+(= input + leitura de cache + escrita de cache: 2 + 11 672 + 28 688 = 40 362
+na amostra), `gen_ai.usage.output_tokens`,
+`gen_ai.usage.cache_read.input_tokens`,
+`gen_ai.usage.cache_write.input_tokens`, `effort`, `duration_ms` e
+`request_id`. A página oficial de monitoramento ainda diz que o Claude Code
+não emite `gen_ai.usage.*`; os spans observados dizem o contrário.
+
+Decisão: **não adotado.** As métricas que o cstk já lê cobrem custo e
+tokens por modelo, e os spans acrescentariam:
+
+- um processo receptor vivo a sessão inteira (spans são empurrados pelo
+  Claude Code, ao contrário do endpoint Prometheus que o cstk puxa),
+  lançado pelo mesmo wrapper que define as variáveis de telemetria, já que
+  arquivos de settings do repositório não definem variáveis de exporter
+  OTel;
+- dados de identidade em todo span (`user.email`, `user.account_uuid`,
+  `organization.id`), que teriam de ser descartados antes de gravar
+  qualquer coisa, numa captura cujo schema hoje não tem campo pessoal;
+- uma armadilha de dupla contagem: `gen_ai.usage.input_tokens` inclui os
+  tokens de cache e o `type=input` de `claude_code_token_usage_total` não,
+  então as duas fontes nunca podem ser somadas nem comparadas sem
+  normalizar.
+
+O ganho seria atribuição por requisição e por subagente (`agent_id` /
+`parent_agent_id`, ausentes na amostra de sessão única). Vale reavaliar se
+surgir uma necessidade concreta que as métricas por onda não respondam.
+
 ## Gauge de uso do plano (`cstk statusline` + `cstk plan-usage`)
 
 Desde a v7.2.0 o mesmo `knowledge.db` também guarda o **gauge de uso do

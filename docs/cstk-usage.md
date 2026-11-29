@@ -113,6 +113,41 @@ Only cost/token/model metadata — `project`, `project_path`, `process_key`,
 the schema. Sidecar directory/files use restrictive permissions (`chmod 700`
 on directories, `chmod 600` on files), same posture as `knowledge.db`.
 
+### Why per-request trace spans are not a source (issue #252)
+
+Claude Code 2.1.331 added `gen_ai.usage.*` to its `claude_code.llm_request`
+trace spans. A spike on 2.1.332 (2026-11-28, `claude -p` exporting
+`http/json` OTLP to a local receiver, with `CLAUDE_CODE_ENABLE_TELEMETRY=1`,
+`CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` and `OTEL_TRACES_EXPORTER=otlp`)
+observed one `claude_code.interaction` span and one `claude_code.llm_request`
+span per call, the latter carrying `model`, `gen_ai.response.model`,
+`input_tokens`, `output_tokens`, `cache_read_tokens`,
+`cache_creation_tokens`, `gen_ai.usage.input_tokens` (= input + cache read +
+cache write: 2 + 11 672 + 28 688 = 40 362 in the sample),
+`gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`,
+`gen_ai.usage.cache_write.input_tokens`, `effort`, `duration_ms` and
+`request_id`. The official monitoring page still says Claude Code does not set
+`gen_ai.usage.*`; the observed spans say otherwise.
+
+Decision: **not adopted.** The metrics the cstk already reads cover cost and
+tokens per model, and spans would add:
+
+- a receiver process alive for the whole session (spans are pushed by
+  Claude Code, unlike the Prometheus endpoint the cstk pulls), launched by
+  the same wrapper that sets the telemetry variables, since repository
+  settings files cannot set OTel exporter variables;
+- identity data in every span (`user.email`, `user.account_uuid`,
+  `organization.id`), which would have to be dropped before anything is
+  stored, against a capture whose schema today holds no personal field;
+- a double-count trap: `gen_ai.usage.input_tokens` includes cache tokens,
+  `type=input` in `claude_code_token_usage_total` does not, so the two
+  sources can never be summed or compared without normalizing.
+
+The gain would be per-request and per-subagent attribution (`agent_id` /
+`parent_agent_id`, which were not present in the single-session sample).
+Worth revisiting if a concrete need appears that the per-wave metrics cannot
+answer.
+
 ## Plan usage gauge (`cstk statusline` + `cstk plan-usage`)
 
 Since v7.2.0 the same `knowledge.db` also stores the **plan usage gauge** you

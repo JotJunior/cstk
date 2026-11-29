@@ -141,7 +141,7 @@ labels are stripped before touching disk.
 │   ├── cstk/                    # Default plugin (marketplace entry "cstk")
 │   │   ├── commands/            # The 7 /agente-00c*, /feature-00c*, /roadmap-wave slash commands
 │   │   ├── agents/              # Orchestrators, clarify asker/answerer, data-veracity
-│   │   ├── hooks/hooks.json     # 2 enforced guard hooks (bash-guard, tool-call-tick)
+│   │   ├── hooks/hooks.json     # 2 enforced guard hooks (bash-guard, tool-call-tick) + SessionStart missed-wave notice
 │   │   ├── .mcp.json            # registers the cstk-state MCP server (auto-starts on the plugin path)
 │   │   ├── mcp/state-server/    # MCP server source (Node/TS, stdio) — ships INSIDE the plugin
 │   │   ├── evals/               # `claude plugin eval` suite (generated from the skills' triggers.jsonl)
@@ -379,7 +379,8 @@ binary, no clone, no `curl` bootstrap:
 
 Enable the plugin and open a new session in any project — skills, the 7
 `/agente-00c*`/`/feature-00c*`/`/roadmap-wave` commands and the enforced guard hooks
-(`pretooluse-bash-guard`, `posttooluse-tool-call-tick`) activate
+(`pretooluse-bash-guard`, `posttooluse-tool-call-tick`) plus the
+`sessionstart-wakeup-check` missed-wave notice activate
 automatically, with **no**
 `cstk hooks install` step (confirmed empirically — see
 [`docs/specs/_archived/2026-08-08-claude-plugin-packaging/spec.md`](docs/specs/_archived/2026-08-08-claude-plugin-packaging/spec.md)
@@ -475,8 +476,10 @@ the chat transcript. Details: [docs/specs/cstk-jira/quickstart.md](docs/specs/cs
 
 ### 00c runtime hooks (`cstk hooks`)
 
-The two 00c runtime hooks — `pretooluse-bash-guard.sh` (fail-closed Bash
-guard) and `posttooluse-tool-call-tick.sh` (per-wave tool-call metric) — only
+The 00c runtime hooks — `pretooluse-bash-guard.sh` (fail-closed Bash
+guard), `posttooluse-tool-call-tick.sh` (per-wave tool-call metric) and
+`sessionstart-wakeup-check.sh` (on a new session, warns that a scheduled
+wave did not fire and names the resume command; it never resumes) — only
 run in a target project once they are copied into
 `.claude/hooks/` **and** registered in `.claude/settings.json`.
 
@@ -491,6 +494,7 @@ cstk hooks install --dry-run          # show the plan without writing
 cstk hooks install --project-path ../other-project
 cstk hooks install --remove-classic   # de-duplicate against the plugin, no prompt
 cstk hooks install --local            # register in settings.local.json (third-party repos)
+cstk hooks install --with-skill-shell-guard  # opt-in: skill inline shell through bash-guard (Claude Code >= 2.1.332)
 cstk hooks status                     # read-only: where is each hook registered?
 ```
 

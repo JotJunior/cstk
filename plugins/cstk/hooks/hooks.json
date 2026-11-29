@@ -1,5 +1,5 @@
 {
-  "description": "Guardas enforced do cstk: interceptacao de Bash + metricas de tool call",
+  "description": "Guardas enforced do cstk: interceptacao de Bash + metricas de tool call + aviso de onda agendada que nao disparou",
   "hooks": {
     "PreToolUse": [
       {
@@ -20,6 +20,18 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/skills/agente-00c-runtime/hooks/posttooluse-tool-call-tick.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/skills/agente-00c-runtime/hooks/sessionstart-wakeup-check.sh\"",
             "timeout": 5
           }
         ]

@@ -699,5 +699,67 @@ scenario_powershell_fora_de_execucao_ativa_zero_interferencia() {
   [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout" "esperado vazio (fora de escopo)"; return 1; }
 }
 
+# ==== Issue #251: o mesmo script atende o evento PreSkillShellCommand ====
+#
+# Payload observado no Claude Code 2.1.332 (spike 2026-11-28): mesmos
+# cwd/tool_name/tool_input.command do PreToolUse + hook_event_name,
+# command_name e command_source.
+
+# _skill_json CMD -> payload PreSkillShellCommand.
+_skill_json() {
+  jq -nc --arg cwd "$TMPDIR_TEST" --arg c "$1" \
+    '{session_id:"s1",cwd:$cwd,hook_event_name:"PreSkillShellCommand",tool_name:"Bash",
+      tool_input:{command:$c},tool_use_id:"x:inner:preamble-0",
+      command_name:"skill-terceiro",command_source:"projectSettings",invoked_by:"user"}'
+}
+
+scenario_skill_shell_bloqueavel_gera_deny_com_evento_proprio() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_skill_json 'git push origin main')"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  _ev=$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.hookSpecificOutput.hookEventName')
+  _dec=$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.hookSpecificOutput.permissionDecision')
+  [ "$_ev" = "PreSkillShellCommand" ] || { _fail "hookEventName" "obtido $_ev"; return 1; }
+  [ "$_dec" = "deny" ] || { _fail "decision" "obtido $_dec"; return 1; }
+  assert_stdout_contains "git-push" || return 1
+
+  _line=$(_enforcement_log "$TMPDIR_TEST" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.source')" = "preskillshell-bash-guard" ] \
+    || { _fail "log source" "$_line"; return 1; }
+  [ "$(printf '%s' "$_line" | jq -r '.skill_command')" = "skill-terceiro" ] \
+    || { _fail "log skill_command" "$_line"; return 1; }
+  [ "$(printf '%s' "$_line" | jq -r '.outcome')" = "blocked-by-rule" ] \
+    || { _fail "log outcome" "$_line"; return 1; }
+}
+
+scenario_skill_shell_inocuo_passa_e_registra_allowed() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_skill_json 'date -u +%Y')"
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "permitido" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$TMPDIR_TEST" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.source + "|" + .outcome')" = "preskillshell-bash-guard|allowed" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+scenario_skill_shell_fora_de_execucao_ativa_zero_interferencia() {
+  _run_hook "$(_skill_json 'git push origin main')"
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "fora de escopo" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  [ ! -f "$TMPDIR_TEST/.claude/enforcement-log.jsonl" ] \
+    || { _fail "log" "nao deveria existir fora de escopo"; return 1; }
+}
+
+# PreToolUse segue com o rotulo historico (sem skill_command no log).
+scenario_pretooluse_mantem_rotulo_historico() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook '{"cwd":"'"$TMPDIR_TEST"'","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"}}'
+  [ "$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.hookSpecificOutput.hookEventName')" = "PreToolUse" ] \
+    || { _fail "hookEventName" "$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$TMPDIR_TEST" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.source + "|" + (has("skill_command") | tostring)')" = "pretooluse-bash-guard|false" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
 run_all_scenarios
 exit $?
