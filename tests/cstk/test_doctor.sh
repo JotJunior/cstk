@@ -542,6 +542,69 @@ EOF
   assert_stderr_contains "[undetermined]" || return 1
 }
 
+# ==== issue #255: plugin sincronizado pela conta claude.ai ====
+#
+# _dp_synced_home HOME_DIR: plugin "cstk@synced" habilitado (via stub de
+# `claude plugin list --json`), SEM installed_plugins.json/enabledPlugins,
+# com uma pasta antiga do mesmo nome ao lado. Ecoa o installPath ativo; o
+# stub fica em HOME_DIR/claude-stub.
+_dp_synced_home() {
+  _dsh_acct="$1/.claude/plugins/synced/acct"
+  mkdir -p "$_dsh_acct/cstk~g2/.claude-plugin" "$_dsh_acct/cstk~g2/hooks" "$_dsh_acct/cstk/.claude-plugin"
+  printf '{"name":"cstk","version":"10.21.0"}\n' > "$_dsh_acct/cstk~g2/.claude-plugin/plugin.json"
+  printf '{"name":"cstk","version":"10.19.0"}\n' > "$_dsh_acct/cstk/.claude-plugin/plugin.json"
+  printf '{"hooks":{}}\n' > "$_dsh_acct/cstk~g2/hooks/hooks.json"
+  cat > "$1/claude-stub" <<EOF
+#!/bin/sh
+printf '[{"id":"cstk@synced","scope":"synced","enabled":true,"installPath":"%s"}]\n' "$_dsh_acct/cstk~g2"
+EOF
+  chmod +x "$1/claude-stub"
+  printf '%s' "$_dsh_acct/cstk~g2"
+}
+
+_run_doctor_synced_in() {
+  _rds_home=$1; shift
+  _rds_proj=$1; shift
+  capture env HOME="$_rds_home" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$_rds_home/claude-stub" sh -c '
+    cd "$1" && shift && . "$CSTK_LIB/doctor.sh" && doctor_main "$@"
+  ' doctor_test "$_rds_proj" "$@"
+}
+
+scenario_doctor_dp_synced_aligned_com_notas() {
+  if ! command -v jq >/dev/null 2>&1; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h="$TMPDIR_TEST/dp-h-synced"
+  _r="$TMPDIR_TEST/dp-r-synced"
+  _make_release "$_r" || { _error "fixture" ""; return 2; }
+  _install_v1 "$_h" "$_r"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "install classico" "$_CAPTURED_EXIT"; return 1; }
+  _ip=$(_dp_synced_home "$_h")
+  _dp_mirror_classic_skills_into "$_h" "$_ip"
+  _proj="$TMPDIR_TEST/dp-proj-synced"
+  mkdir -p "$_proj"
+  _run_doctor_synced_in "$_h" "$_proj"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "notas nao gateiam; obtido $_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "Distribution Paths (plugin cstk@synced" || return 1
+  assert_stderr_contains "[aligned]" || return 1
+  assert_stderr_contains "aparece duas vezes" || return 1
+  assert_stderr_contains "acct/cstk (versao 10.19.0)" || return 1
+}
+
+scenario_doctor_dp_synced_duplicated_hooks() {
+  if ! command -v jq >/dev/null 2>&1; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h="$TMPDIR_TEST/dp-h-synced-dup"
+  mkdir -p "$_h"
+  _ip=$(_dp_synced_home "$_h")
+  _dp_fill_skills "$_ip" "same"
+  _dp_fill_skills "$_h/.claude" "same"
+  _proj="$TMPDIR_TEST/dp-proj-synced-dup"
+  mkdir -p "$_proj/.claude"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"pretooluse-bash-guard.sh"}]}]}}\n' \
+    > "$_proj/.claude/settings.json"
+  _run_doctor_synced_in "$_h" "$_proj"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "[duplicated-hooks]" || return 1
+}
+
 # ==== Shadowed Scope (feature doctor-shadowed-scope, FASE 2 — US1/US2,
 # FR-001..FR-005/FR-010; contract doctor-shadowed-scope-output.md).
 # Reusa _run_doctor_in (ja resolve cwd=PROJDIR, necessario porque a secao

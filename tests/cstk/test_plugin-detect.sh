@@ -317,4 +317,110 @@ scenario_plugin_hooks_present_plugin_nao_instalado() {
   fi
 }
 
+# ==== issue #255: plugin sincronizado pela conta claude.ai ====
+#
+# Marketplace de conta nao aparece em installed_plugins.json nem em
+# .enabledPlugins; a fonte e `claude plugin list --json` (id "<nome>@synced").
+# O binario e injetado via CSTK_CLAUDE_BIN (stub que imprime o JSON fixo e
+# registra que foi chamado).
+
+# _make_home_synced HOME_NAME ENABLED(true|false) -> HOME com a pasta synced,
+# a pasta ativa cstk~g2 (hooks.json presente) e uma pasta ANTIGA "cstk" com o
+# mesmo nome de plugin. Stub em $TMPDIR_TEST/<HOME_NAME>-claude.
+_make_home_synced() {
+  _ms_h="$TMPDIR_TEST/$1"
+  _ms_acct="$_ms_h/.claude/plugins/synced/acct"
+  mkdir -p "$_ms_acct/cstk~g2/.claude-plugin" "$_ms_acct/cstk~g2/hooks" \
+           "$_ms_acct/cstk/.claude-plugin" "$_ms_acct/outro/.claude-plugin"
+  printf '{"name":"cstk","version":"10.21.0"}\n' > "$_ms_acct/cstk~g2/.claude-plugin/plugin.json"
+  printf '{"name":"cstk","version":"10.19.0"}\n' > "$_ms_acct/cstk/.claude-plugin/plugin.json"
+  printf '{"name":"outro","version":"1.0.0"}\n' > "$_ms_acct/outro/.claude-plugin/plugin.json"
+  printf '{"hooks":{}}\n' > "$_ms_acct/cstk~g2/hooks/hooks.json"
+  cat > "$_ms_h/plugin-list.json" <<EOF
+[{"id":"postman@claude-plugins-official","scope":"user","enabled":true,"installPath":"/nao/existe"},
+ {"id":"cstk@synced","scope":"synced","enabled":$2,"installPath":"$_ms_acct/cstk~g2"}]
+EOF
+  cat > "$TMPDIR_TEST/$1-claude" <<EOF
+#!/bin/sh
+: > "$_ms_h/claude-called"
+[ "\$1 \$2 \$3" = "plugin list --json" ] || exit 9
+cat "$_ms_h/plugin-list.json"
+EOF
+  chmod +x "$TMPDIR_TEST/$1-claude"
+  printf '%s' "$_ms_h"
+}
+
+scenario_synced_enabled_detectado() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_on true)
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_on-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_enabled cstk || exit 11; plugin_settings_enabled cstk || exit 12; plugin_hooks_present cstk || exit 13; plugin_install_path cstk'
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "$_h/.claude/plugins/synced/acct/cstk~g2" ] \
+    || { _fail "installPath" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
+scenario_synced_desabilitado_nao_conta() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_off false)
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_off-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_enabled cstk'
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1 (synced desabilitado), obtido $_CAPTURED_EXIT"; return 1; }
+}
+
+scenario_synced_sem_pasta_nao_chama_cli() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_nodir true)
+  rm -rf "$_h/.claude/plugins/synced"
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_nodir-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_install_path cstk'
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  [ ! -e "$_h/claude-called" ] || { _fail "cli" "sem ~/.claude/plugins/synced a CLI nao deveria ser chamada"; return 1; }
+}
+
+scenario_synced_cli_falha_degrada() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_fail true)
+  printf '#!/bin/sh\nexit 1\n' > "$TMPDIR_TEST/home_sy_fail-claude"
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_fail-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_enabled cstk'
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1 (CLI falhou => nao habilitado), obtido $_CAPTURED_EXIT"; return 1; }
+}
+
+scenario_synced_json_invalido_degrada() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_badjson true)
+  printf '{' > "$_h/plugin-list.json"
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_badjson-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_install_path cstk'
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+}
+
+scenario_synced_marketplace_tem_precedencia() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_installed_enabled)
+  mkdir -p "$_h/.claude/plugins/synced"
+  printf '#!/bin/sh\n: > "%s/claude-called"\nexit 1\n' "$_h" > "$TMPDIR_TEST/home_prec-claude"
+  chmod +x "$TMPDIR_TEST/home_prec-claude"
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_prec-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_install_path cstk'
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  case "$_CAPTURED_STDOUT" in
+    */plugins/cache/cstk-marketplace/cstk/6.8.0) : ;;
+    *) _fail "installPath" "marketplace deveria vencer, obtido '$_CAPTURED_STDOUT'"; return 1 ;;
+  esac
+  [ ! -e "$_h/claude-called" ] || { _fail "cli" "com marketplace resolvido a CLI nao deveria ser chamada"; return 1; }
+}
+
+scenario_synced_stale_dirs_lista_pasta_antiga_do_mesmo_nome() {
+  if ! _has_jq; then _error "no_jq" "jq indisponivel"; return 2; fi
+  _h=$(_make_home_synced home_sy_stale true)
+  capture env HOME="$_h" CSTK_LIB="$CSTK_LIB" CSTK_CLAUDE_BIN="$TMPDIR_TEST/home_sy_stale-claude" sh -c \
+    '. "$CSTK_LIB/plugin-detect.sh"; plugin_synced_stale_dirs cstk'
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  _exp=$(printf '%s\t10.19.0' "$_h/.claude/plugins/synced/acct/cstk")
+  [ "$_CAPTURED_STDOUT" = "$_exp" ] \
+    || { _fail "stale" "esperado so a pasta antiga do cstk, obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
 run_all_scenarios

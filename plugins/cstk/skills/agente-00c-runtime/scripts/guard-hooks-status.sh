@@ -280,6 +280,29 @@ _gh_plugin_hooks_json() {
   # indeterminado => "nao prove" (degradacao, nunca falso-positivo).
   command -v jq >/dev/null 2>&1 || return 0
   [ -n "${HOME:-}" ] || return 0
+
+  # (d) Plugin sincronizado pela conta claude.ai (issue #255): nao aparece
+  # em installed_plugins.json nem em .enabledPlugins. Fonte = CLI oficial
+  # (`claude plugin list --json`, id "cstk@synced", enabled == true), so
+  # consultada quando ~/.claude/plugins/synced/ existe. Espelha
+  # plugin_synced_install_path de cli/lib/plugin-detect.sh. Avaliado ANTES
+  # de (c) porque (c) retorna cedo quando installed_plugins.json falta.
+  if [ -d "$HOME/.claude/plugins/synced" ]; then
+    _gh_sy_bin=${CSTK_CLAUDE_BIN:-claude}
+    if command -v "$_gh_sy_bin" >/dev/null 2>&1; then
+      _gh_sy_path=$("$_gh_sy_bin" plugin list --json 2>/dev/null </dev/null | jq -r '
+        [ (if type == "array" then .[] else empty end)
+          | select(.id == "cstk@synced" and .enabled == true) ]
+        | last | .installPath // empty
+      ' 2>/dev/null) || _gh_sy_path=''
+      if [ -n "$_gh_sy_path" ] && [ -r "$_gh_sy_path/hooks/hooks.json" ]; then
+        _GH_PLUGIN_HJ_MEMO="$_gh_sy_path/hooks/hooks.json"
+        printf '%s' "$_GH_PLUGIN_HJ_MEMO"
+        return 0
+      fi
+    fi
+  fi
+
   _gh_pj_inst="$HOME/.claude/plugins/installed_plugins.json"
   _gh_pj_set="$HOME/.claude/settings.json"
   [ -f "$_gh_pj_inst" ] || return 0

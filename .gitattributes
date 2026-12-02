@@ -8,3 +8,9 @@
 # em panel/.gitattributes), nao 0 por causa deste arquivo.
 panel/.claude export-ignore
 panel/.github export-ignore
+
+# Fim de linha LF em todo arquivo de texto (issue #255). Clone no Windows com
+# core.autocrlf=true (inclusive o clone do marketplace do plugin) converteria
+# os .sh para CRLF e o `sh` quebraria; frontmatter de skill/agent com CRLF so
+# passou a ser lido de forma confiavel no Claude Code 2.1.333.
+* text=auto eol=lf
