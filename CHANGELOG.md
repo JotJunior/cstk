@@ -5,6 +5,53 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.21.1] - 2026-12-02
+
+O cstk não enxergava o próprio plugin quando ele vem sincronizado pela conta
+claude.ai (marketplace de conta). Nesse caso o `cstk doctor` omitia a seção
+Distribution Paths, o `cstk hooks install` não aplicava o "plugin vence" e o
+`tick-mode` não sabia que o plugin já conta as tool calls. Achado ao avaliar
+as notas do Claude Code 2.1.333 (issue #255).
+
+### Fixed
+
+- **Detecção do plugin `cstk@synced`.** O plugin sincronizado não aparece em
+  `installed_plugins.json` nem em `.enabledPlugins`: o Claude Code o lista
+  como `cstk@synced` em `claude plugin list --json`. `cli/lib/plugin-detect.sh`
+  passa a consultar essa saída (`enabled` + `installPath`) quando o registro
+  do marketplace não resolve, e só quando `~/.claude/plugins/synced/` existe.
+  CLI ausente, falha ou JSON inválido continuam valendo "plugin não
+  habilitado", sem suprimir a camada clássica de guardas. `plugin_enabled`,
+  `plugin_install_path` e `plugin_settings_enabled` herdam o fallback, e com
+  eles `cstk doctor`, `cstk hooks install`, `cstk setup`, `cstk update` e
+  `cstk self-update`. Binário injetável por `CSTK_CLAUDE_BIN`.
+- **`guard-hooks-status.sh tick-mode` com plugin sincronizado.** Mesmo
+  fallback no runtime. Sem ele, depois de remover o registro clássico de
+  hooks o `tick-mode` voltaria a responder `manual` e o orquestrador
+  contaria as tool calls junto com o hook do plugin.
+- **`cstk doctor` → Distribution Paths.** O cabeçalho indica a origem
+  (`plugin cstk@synced, sincronizado pela conta claude.ai`). Duas notas
+  informativas, sem mudar status nem exit code: catálogo clássico e plugin
+  ativos ao mesmo tempo (cada skill aparece como `<nome>` e `cstk:<nome>`), e
+  pasta sincronizada antiga com o mesmo nome de plugin
+  (`plugin_synced_stale_dirs`), que o Claude Code anterior à 2.1.333 podia
+  carregar no lugar da ativa. Em `[diverged]`, a remediação do plugin
+  sincronizado deixa de sugerir `/plugin update cstk@cstk`.
+
+### Changed
+
+- **`.gitattributes`: `* text=auto eol=lf`.** Um clone no Windows com
+  `core.autocrlf=true` (inclusive o clone do marketplace do plugin)
+  converteria os `.sh` para CRLF. Nenhum arquivo do índice tinha CRLF, então
+  nada foi renormalizado.
+
+### Testes
+
+- `tests/cstk/test_plugin-detect.sh` (+7: habilitado, desabilitado, sem pasta
+  synced não chama a CLI, CLI falhando, JSON inválido, precedência do
+  marketplace, pasta antiga do mesmo nome), `tests/cstk/test_doctor.sh` (+2)
+  e `tests/test_guard-hooks-status.sh` (+2), todos com stub da CLI.
+
 ## [10.21.0] - 2026-11-29
 
 Três itens das notas do Claude Code 2.1.331–2.1.332. Uma sessão nova agora
@@ -9224,6 +9271,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.21.1]: https://github.com/JotJunior/cstk/releases/tag/v10.21.1
 [10.21.0]: https://github.com/JotJunior/cstk/releases/tag/v10.21.0
 [10.20.0]: https://github.com/JotJunior/cstk/releases/tag/v10.20.0
 [10.19.0]: https://github.com/JotJunior/cstk/releases/tag/v10.19.0

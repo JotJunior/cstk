@@ -957,6 +957,11 @@ _doctor_distribution_paths() {
     return 0
   fi
 
+  _dp_header="==> Distribution Paths (plugin cstk)"
+  if plugin_is_synced_path "$_dp_plugin_root"; then
+    _dp_header="==> Distribution Paths (plugin cstk@synced, sincronizado pela conta claude.ai)"
+  fi
+
   # duplicated-hooks tem precedencia — checagem barata (grep -F, sem jq).
   # Olha os DOIS arquivos de registro do projeto (issue #135, `cstk hooks
   # install --local`): settings.json e settings.local.json somam.
@@ -968,7 +973,7 @@ _doctor_distribution_paths() {
   done
   if [ -n "$_dp_dup_files" ]; then
     {
-      printf '\n==> Distribution Paths (plugin cstk)\n'
+      printf '\n%s\n' "$_dp_header"
       printf '  [duplicated-hooks] plugin habilitado E registro classico de hooks\n'
       printf '                     presente em %s\n' "$_dp_dup_files"
       printf '  remediacao: rode `cstk hooks install` no projeto — ele oferece remover\n'
@@ -976,14 +981,16 @@ _doctor_distribution_paths() {
       printf '              Remove apenas as entradas dos hooks 00c, preserva hooks de\n'
       printf '              terceiros e grava backup em <arquivo>.bak-pre-dedup.\n'
       printf '              `cstk hooks status` mostra em qual arquivo esta cada registro.\n'
+      _doctor_dp_notes "$_dp_plugin_root" "$_dp_classic_root"
     } >&2
     return 1
   fi
 
   if [ ! -d "$_dp_classic_root" ]; then
     {
-      printf '\n==> Distribution Paths (plugin cstk)\n'
+      printf '\n%s\n' "$_dp_header"
       printf '  [plugin-only] catalogo classico ausente (%s); so o plugin esta presente.\n' "$_dp_classic_root"
+      _doctor_dp_notes "$_dp_plugin_root" "$_dp_classic_root"
     } >&2
     return 0
   fi
@@ -998,7 +1005,7 @@ _doctor_distribution_paths() {
 
   if [ -z "$_dp_names" ]; then
     {
-      printf '\n==> Distribution Paths (plugin cstk)\n'
+      printf '\n%s\n' "$_dp_header"
       printf '  [undetermined] manifest de skills vazio/ilegivel — sem base para comparar.\n'
     } >&2
     return 0
@@ -1009,7 +1016,7 @@ _doctor_distribution_paths() {
 
   if [ -z "$_dp_classic_hash" ] || [ -z "$_dp_plugin_hash" ]; then
     {
-      printf '\n==> Distribution Paths (plugin cstk)\n'
+      printf '\n%s\n' "$_dp_header"
       printf '  [undetermined] nao foi possivel calcular hash_dir de um dos dois caminhos.\n'
     } >&2
     return 0
@@ -1017,24 +1024,61 @@ _doctor_distribution_paths() {
 
   if [ "$_dp_classic_hash" = "$_dp_plugin_hash" ]; then
     {
-      printf '\n==> Distribution Paths (plugin cstk)\n'
+      printf '\n%s\n' "$_dp_header"
       printf '  [aligned] OK: catalogo classico e plugin alinhados (mesmo conteudo\n'
       printf '            nas skills do manifest do cstk).\n'
+      _doctor_dp_notes "$_dp_plugin_root" "$_dp_classic_root"
     } >&2
     return 0
   fi
 
   {
-    printf '\n==> Distribution Paths (plugin cstk)\n'
+    printf '\n%s\n' "$_dp_header"
     printf '  [diverged] catalogo classico e plugin tem conteudo diferente:\n'
     printf '    classico (%s): %s\n' "$_dp_classic_root" "$(printf '%s' "$_dp_classic_hash" | cut -c1-12)..."
     printf '    plugin   (%s): %s\n' "$_dp_plugin_root/skills" "$(printf '%s' "$_dp_plugin_hash" | cut -c1-12)..."
     printf '  remediacao: se o CLASSICO estiver desatualizado, rode `cstk update`;\n'
-    printf '              se o PLUGIN estiver desatualizado, rode `/plugin update cstk@cstk`.\n'
+    if plugin_is_synced_path "$_dp_plugin_root"; then
+      printf '              se o PLUGIN estiver desatualizado: ele vem do marketplace da\n'
+      printf '              conta claude.ai — confira a versao publicada em `/plugin`.\n'
+    else
+      printf '              se o PLUGIN estiver desatualizado, rode `/plugin update cstk@cstk`.\n'
+    fi
     printf '              (o hash nao revela qual lado mudou por ultimo — confira qual\n'
     printf '              caminho voce atualizou mais recentemente.)\n'
+    _doctor_dp_notes "$_dp_plugin_root" "$_dp_classic_root"
   } >&2
   return 1
+}
+
+# _doctor_dp_notes PLUGIN_ROOT CLASSIC_ROOT — notas INFORMATIVAS da secao
+# Distribution Paths (issue #255). Nao alteram status nem exit code.
+#   1. Catalogo classico presente + plugin habilitado: a sessao carrega as
+#      skills duas vezes (`<nome>` do classico e `cstk:<nome>` do plugin).
+#   2. Plugin sincronizado com pasta antiga do MESMO nome ainda no disco:
+#      antes do Claude Code 2.1.333 a sessao podia carregar a pasta errada.
+# Saida em stdout — o chamador ja redireciona o bloco para stderr.
+_doctor_dp_notes() {
+  _ddn_plugin=$1
+  _ddn_classic=$2
+  if [ -d "$_ddn_classic" ]; then
+    printf '  nota: catalogo classico (%s) e plugin estao ativos ao mesmo tempo —\n' "$_ddn_classic"
+    printf '        cada skill do cstk aparece duas vezes na sessao (`<nome>` e\n'
+    printf '        `cstk:<nome>`). Para ficar com um so caminho: desabilite o plugin\n'
+    printf '        em `/plugin`, ou remova as skills do cstk de %s.\n' "$_ddn_classic"
+  fi
+  plugin_is_synced_path "$_ddn_plugin" || return 0
+  _ddn_stale=$(plugin_synced_stale_dirs cstk)
+  [ -n "$_ddn_stale" ] || return 0
+  printf '  nota: pasta(s) sincronizada(s) antiga(s) com o mesmo nome de plugin (`cstk`):\n'
+  printf '%s\n' "$_ddn_stale" | while IFS="$(printf '\t')" read -r _ddn_dir _ddn_ver; do
+    printf '          %s (versao %s)\n' "$_ddn_dir" "$_ddn_ver"
+  done
+  printf '        ativa: %s\n' "$_ddn_plugin"
+  printf '        Claude Code anterior a 2.1.333 podia carregar a pasta antiga no lugar\n'
+  printf '        da ativa; a partir da 2.1.333 o `/plugin` avisa a colisao. Reinicie a\n'
+  printf '        sessao depois de atualizar o Claude Code.\n'
+  return 0
 }
 
 # _doctor_deps_run — modo `cstk doctor --deps` (feature state-backend-config,

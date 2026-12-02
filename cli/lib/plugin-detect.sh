@@ -47,6 +47,24 @@
 # no registro nativo e "<nome>@<marketplace>" — casamos por PREFIXO
 # "<nome>@" (com o "@" incluso, para "cstk@" nao casar "cstk-language-go@").
 #
+# Plugin SINCRONIZADO pela conta claude.ai (issue #255): marketplace de
+# conta nao aparece em installed_plugins.json nem em .enabledPlugins — o
+# Claude Code o materializa em ~/.claude/plugins/synced/<conta>/<nome>[~gN]/
+# e o lista como "<nome>@synced" (scope "synced"). O layout dessa pasta e
+# interno (o mesmo plugin pode ter uma pasta antiga em `staleDirs`), entao a
+# fonte de verdade e a CLI oficial: `claude plugin list --json`, campo
+# `enabled` + `installPath`. Consultada SO como fallback e SO quando
+# ~/.claude/plugins/synced/ existe (sem a pasta, nenhum processo extra).
+# Mesma assimetria: CLI ausente/falhando/JSON invalido => "nao encontrado".
+# Binario: $CSTK_CLAUDE_BIN (testes injetam stub) ou `claude` do PATH.
+#
+# Funcoes adicionais:
+#   plugin_synced_install_path <nome>  — stdout=installPath de "<nome>@synced"
+#                                   habilitado; exit 0 ok, 1 nao encontrado
+#   plugin_synced_stale_dirs <nome>    — stdout=1 linha "<dir>\t<versao>" por
+#                                   pasta sincronizada com o MESMO nome de
+#                                   plugin que NAO e a ativa; sempre exit 0
+#
 # POSIX sh puro, exceto pelo uso confinado de jq documentado acima.
 
 if [ -n "${_CSTK_PLUGIN_DETECT_LOADED:-}" ]; then
@@ -65,6 +83,68 @@ _plugin_detect_settings_json() {
   printf '%s' "${HOME:?HOME nao setado}/.claude/settings.json"
 }
 
+_plugin_detect_synced_root() {
+  printf '%s' "${HOME:?HOME nao setado}/.claude/plugins/synced"
+}
+
+# plugin_synced_install_path <nome>
+#
+# stdout = installPath de "<nome>@synced" quando `claude plugin list --json`
+# o lista com enabled == true E o diretorio existe. Exit 0 se encontrado; 1
+# em qualquer outro caso (pasta synced ausente, jq/CLI ausente, CLI falhou,
+# JSON invalido, plugin ausente/desabilitado, installPath inexistente).
+plugin_synced_install_path() {
+  if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    log_error "plugin-detect: plugin_synced_install_path espera 1 argumento (nome)"
+    return 1
+  fi
+  _psip_name=$1
+
+  [ -d "$(_plugin_detect_synced_root)" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  _psip_bin=${CSTK_CLAUDE_BIN:-claude}
+  command -v "$_psip_bin" >/dev/null 2>&1 || return 1
+
+  _psip_json=$("$_psip_bin" plugin list --json 2>/dev/null </dev/null) || return 1
+  _psip_path=$(printf '%s\n' "$_psip_json" | jq -r --arg id "${_psip_name}@synced" '
+    [ (if type == "array" then .[] else empty end)
+      | select(.id == $id and .enabled == true) ]
+    | last | .installPath // empty
+  ' 2>/dev/null) || return 1
+
+  [ -n "$_psip_path" ] && [ -d "$_psip_path" ] || return 1
+  printf '%s\n' "$_psip_path"
+  return 0
+}
+
+# plugin_synced_stale_dirs <nome>
+#
+# Pastas sincronizadas cujo .claude-plugin/plugin.json declara name == <nome>
+# mas que NAO sao o installPath ativo (ex.: geracao antiga listada em
+# `staleDirs` que o Claude Code ainda nao apagou). Antes da 2.1.333 duas
+# pastas com o mesmo nome podiam fazer a sessao carregar a errada. Saida:
+# "<dir>\t<versao|?>" por linha. Sempre exit 0 (diagnostico, nunca gate).
+plugin_synced_stale_dirs() {
+  [ "$#" -eq 1 ] && [ -n "$1" ] || return 0
+  _pssd_name=$1
+  _pssd_root=$(_plugin_detect_synced_root)
+  [ -d "$_pssd_root" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  _pssd_active=$(plugin_synced_install_path "$_pssd_name") || return 0
+
+  for _pssd_pj in "$_pssd_root"/*/*/.claude-plugin/plugin.json; do
+    [ -f "$_pssd_pj" ] || continue
+    _pssd_dir=${_pssd_pj%/.claude-plugin/plugin.json}
+    [ "$_pssd_dir" = "$_pssd_active" ] && continue
+    _pssd_line=$(jq -r --arg n "$_pssd_name" '
+      select(.name == $n) | (.version // "?")
+    ' -- "$_pssd_pj" 2>/dev/null) || continue
+    [ -n "$_pssd_line" ] || continue
+    printf '%s\t%s\n' "$_pssd_dir" "$_pssd_line"
+  done
+  return 0
+}
+
 # plugin_install_path <nome>
 #
 # stdout = installPath absoluto do registro mais recente (maior
@@ -73,7 +153,7 @@ _plugin_detect_settings_json() {
 # arquivo esta ausente, jq esta ausente, o JSON e invalido, ou nenhuma
 # chave casa o prefixo — nenhum desses casos e distinguido no exit code
 # (a funcao so tem 2 estados: ok/nao encontrado, por contrato).
-plugin_install_path() {
+_plugin_install_path_marketplace() {
   if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     log_error "plugin-detect: plugin_install_path espera 1 argumento (nome)"
     return 1
@@ -122,7 +202,7 @@ plugin_hooks_present() {
 # Exit 2: indeterminado — jq ausente, ou JSON invalido em qualquer um dos
 #         dois arquivos. Consumidores MUST tratar exit 2 como "nao
 #         habilitado" (fail-closed do lado da guarda classica).
-plugin_enabled() {
+_plugin_enabled_marketplace() {
   if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     log_error "plugin-detect: plugin_enabled espera 1 argumento (nome)"
     return 2
@@ -180,7 +260,7 @@ plugin_enabled() {
 # o sinal fraco (so settings.json) confirma habilitacao, a secao
 # Distribution Paths e omitida por completo (contrato §cstk doctor,
 # status classic-only).
-plugin_settings_enabled() {
+_plugin_settings_enabled_marketplace() {
   if [ "$#" -ne 1 ] || [ -z "$1" ]; then
     log_error "plugin-detect: plugin_settings_enabled espera 1 argumento (nome)"
     return 1
@@ -201,4 +281,50 @@ plugin_settings_enabled() {
     ''|*[!0-9]*) return 1 ;;
   esac
   [ "$_pse_count" -gt 0 ]
+}
+
+# ---------------------------------------------------------------------------
+# API publica: registro nativo do marketplace PRIMEIRO; plugin sincronizado
+# pela conta claude.ai como fallback (issue #255). O fallback so responde
+# "sim" com a CLI oficial afirmando enabled == true e o installPath
+# existindo — falha de deteccao continua caindo no caminho classico.
+# ---------------------------------------------------------------------------
+
+plugin_install_path() {
+  if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    log_error "plugin-detect: plugin_install_path espera 1 argumento (nome)"
+    return 1
+  fi
+  _plugin_install_path_marketplace "$1" && return 0
+  plugin_synced_install_path "$1"
+}
+
+plugin_enabled() {
+  if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    log_error "plugin-detect: plugin_enabled espera 1 argumento (nome)"
+    return 2
+  fi
+  _plugin_enabled_marketplace "$1"
+  _pe_rc=$?
+  [ "$_pe_rc" -eq 0 ] && return 0
+  plugin_synced_install_path "$1" >/dev/null && return 0
+  return "$_pe_rc"
+}
+
+plugin_settings_enabled() {
+  if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+    log_error "plugin-detect: plugin_settings_enabled espera 1 argumento (nome)"
+    return 1
+  fi
+  _plugin_settings_enabled_marketplace "$1" && return 0
+  plugin_synced_install_path "$1" >/dev/null
+}
+
+# plugin_is_synced_path <path> — exit 0 se o path fica sob a pasta de
+# plugins sincronizados (usado pelo doctor para rotular a origem).
+plugin_is_synced_path() {
+  case "$1" in
+    "$(_plugin_detect_synced_root)"/*) return 0 ;;
+  esac
+  return 1
 }

@@ -1003,6 +1003,48 @@ scenario_plugin_hooks_json_ilegivel_degrada() {
   return 0
 }
 
+# ==== issue #255: plugin sincronizado pela conta claude.ai ====
+# Sem installed_plugins.json/enabledPlugins; o plugin so e visivel via
+# `claude plugin list --json` (id cstk@synced). Sem isto, apos o dedup
+# remover o registro classico, tick-mode voltaria a "manual" => dobro.
+
+# _synced_home NAME ENABLED -> HOME com pasta synced + stub da CLI.
+_synced_home() {
+  _sh_h="$TMPDIR_TEST/$1"
+  _sh_ip="$_sh_h/.claude/plugins/synced/acct/cstk~g2"
+  mkdir -p "$_sh_ip/hooks"
+  printf '{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"sh posttooluse-tool-call-tick.sh"}]}]}}\n' \
+    > "$_sh_ip/hooks/hooks.json"
+  cat > "$_sh_h/claude-stub" <<EOF
+#!/bin/sh
+printf '[{"id":"cstk@synced","scope":"synced","enabled":$2,"installPath":"%s"}]\n' "$_sh_ip"
+EOF
+  chmod +x "$_sh_h/claude-stub"
+  printf '%s' "$_sh_h"
+}
+
+scenario_tick_mode_plugin_synced_devolve_hook() {
+  command -v jq >/dev/null 2>&1 || { _error "no_jq" "jq indisponivel"; return 2; }
+  _p=$(_mkproj proj-synced-tick)
+  _h=$(_synced_home home-synced-on true)
+  capture env HOME="$_h" CLAUDE_PLUGIN_ROOT='' CSTK_PLUGIN_HOOKS_JSON='' \
+    CSTK_CLAUDE_BIN="$_h/claude-stub" sh "$SCRIPT" tick-mode --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = "hook" ] \
+    || { _fail "tick-mode" "esperado 'hook' com cstk@synced habilitado, obtido '$_CAPTURED_STDOUT' / $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+scenario_tick_mode_plugin_synced_desabilitado_segue_manual() {
+  command -v jq >/dev/null 2>&1 || { _error "no_jq" "jq indisponivel"; return 2; }
+  _p=$(_mkproj proj-synced-off)
+  _h=$(_synced_home home-synced-off false)
+  capture env HOME="$_h" CLAUDE_PLUGIN_ROOT='' CSTK_PLUGIN_HOOKS_JSON='' \
+    CSTK_CLAUDE_BIN="$_h/claude-stub" sh "$SCRIPT" tick-mode --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = "manual" ] \
+    || { _fail "tick-mode" "esperado 'manual' (synced desabilitado), obtido '$_CAPTURED_STDOUT'"; return 1; }
+  return 0
+}
+
 # ==== issue #135: registro em settings.local.json (`cstk hooks install --local`) ====
 #
 # Hooks SOMAM entre escopos no Claude Code — registro em
