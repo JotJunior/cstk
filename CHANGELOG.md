@@ -5,6 +5,66 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.22.0] - 2026-12-04
+
+Durante uma execução 00c, o orquestrador roda `pytest`, `npm test` ou `make`
+no projeto-alvo, e um repositório adulterado (commit reescrito com loader
+escondido em `conftest.py`, tarefa do editor que roda ao abrir a pasta, fonte
+falsa) executava sem nenhuma checagem antes. Parte da issue #257 (campanha
+PolinRider); os demais itens da issue ficaram de fora, com o motivo
+registrado na própria issue.
+
+### Added
+
+- **`repo-trust-scan.sh` (`agente-00c-runtime/scripts/`).** Varre o
+  repositório atrás de sinais de adulteração. Severidade high:
+  `vscode-autorun` (`.vscode/tasks.json` ou `*.code-workspace` com
+  `"runOn": "folderOpen"`), `fake-font` (`.woff`/`.woff2`/`.ttf`/`.otf` cujo
+  cabeçalho não é de fonte; ponteiro git-lfs e arquivo vazio são ignorados),
+  `obfuscated-loader` (`conftest.py`, `setup.py`, `__init__.py` ou config JS
+  com `exec`/`eval`/`compile`/`marshal.loads`/`new Function` junto de payload
+  codificado) e `hidden-code` (código depois de 150+ espaços na mesma linha).
+  Severidade medium, que nunca bloqueia: `install-script` (lifecycle
+  `preinstall`/`install`/`postinstall` no `package.json`) e `loader-network`
+  (`conftest.py`/`setup.py` importando cliente de rede). Arquivos via
+  `git ls-files --cached --others --exclude-standard`; fora de git, `find`
+  podando `node_modules`, `.venv`, `vendor`, `dist`, `build`, `target`.
+  Subcomandos `scan --root DIR` (lista tudo, TSV) e `check --command CMD
+  --root DIR` (usado pelo hook).
+- **Hook `pretooluse-bash-guard.sh` chama a varredura.** Comando aprovado pelo
+  `bash-guard.sh` que executa código do projeto (`pytest`, `tox`, `nox`,
+  `make`, `jest`/`vitest`/`mocha`, `npm`/`npx`/`pnpm`/`yarn`/`bun`/`node`,
+  `go`, `cargo`, `pip`, `uv`, `poetry`, `pdm`, `hatch`, `python`, inclusive
+  atrás de `sh -c`, subshell ou `docker [compose] exec|run`) é negado com
+  `REGRA_VIOLADA` e categoria `repo-trust-<sinal>` diante de sinal high. Só
+  durante execução 00c ativa: fora dela o hook continua sem interferir.
+  Script ausente = `MECANISMO_FALHOU`.
+- **Liberação auditada em `.claude/repo-trust-allow`.** Uma linha
+  `<sinal|*> <glob>` por achado revisado. O arquivo é ignorado (com aviso)
+  quando está versionado no git, para que um commit adulterado não traga o
+  próprio bypass. A liberação fica no `enforcement-log.jsonl` como `allowed`
+  com categoria `repo-trust-allowlisted` e o sinal+caminho no `reason`.
+
+### Changed
+
+- **`npm ci` bloqueado no host pelo `bash-guard.sh`.** Entrou na regra
+  `package-manager` ao lado de `install`/`add`/`update`/`upgrade`: roda os
+  mesmos lifecycle scripts. Continua liberado dentro de
+  `docker [compose] exec|run` no mesmo segmento.
+- **Actions dos workflows fixadas por SHA de commit**, com a versão em
+  comentário: `actions/checkout` v5.1.0, `actions/setup-python` v5.6.0,
+  `actions/upload-pages-artifact` v3.0.1 e `actions/deploy-pages` v4.0.5.
+  SHAs resolvidos via API do GitHub a partir das tags flutuantes usadas até
+  aqui (`v5`, `v5`, `v3`, `v4`).
+
+### Tests
+
+- `tests/test_repo-trust-scan.sh` (26 cenários: fixture maliciosa e limpa
+  por sinal, gatilho, enumeração, allowlist versionado ignorado). Cenários
+  novos em `tests/test_pretooluse-bash-guard.sh` (bloqueio com categoria,
+  comando sem gatilho, allowlist registrado no log, zero interferência fora
+  de execução, script ausente) e `tests/test_bash-guard.sh` (`npm ci`).
+
 ## [10.21.1] - 2026-12-02
 
 O cstk não enxergava o próprio plugin quando ele vem sincronizado pela conta
@@ -9271,6 +9331,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.22.0]: https://github.com/JotJunior/cstk/releases/tag/v10.22.0
 [10.21.1]: https://github.com/JotJunior/cstk/releases/tag/v10.21.1
 [10.21.0]: https://github.com/JotJunior/cstk/releases/tag/v10.21.0
 [10.20.0]: https://github.com/JotJunior/cstk/releases/tag/v10.20.0

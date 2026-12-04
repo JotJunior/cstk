@@ -761,5 +761,77 @@ scenario_pretooluse_mantem_rotulo_historico() {
     || { _fail "log" "$_line"; return 1; }
 }
 
+# ==== repo-trust-scan.sh (issue #257) ====
+#
+# Comando aprovado pelo bash-guard que executa codigo do projeto passa pela
+# varredura de sinais de repositorio adulterado. Fixture em $TMPDIR_TEST sem
+# git (enumeracao via find): uma fonte falsa e sinal high.
+
+scenario_repo_trust_sinal_high_bloqueia_pytest() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  printf 'nao e fonte' > "$TMPDIR_TEST/a.woff2"
+  _run_hook '{"cwd":"'"$TMPDIR_TEST"'","tool_name":"Bash","tool_input":{"command":"pytest -q"}}'
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "REGRA_VIOLADA" || return 1
+  assert_stdout_contains "repo-trust-fake-font" || return 1
+  _line=$(_enforcement_log "$TMPDIR_TEST" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "blocked-by-rule|repo-trust-fake-font" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+scenario_repo_trust_comando_sem_gatilho_passa() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  printf 'nao e fonte' > "$TMPDIR_TEST/a.woff2"
+  _run_hook '{"cwd":"'"$TMPDIR_TEST"'","tool_name":"Bash","tool_input":{"command":"ls -la"}}'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "ls" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_repo_trust_allowlist_libera_e_registra() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  printf 'nao e fonte' > "$TMPDIR_TEST/a.woff2"
+  printf 'fake-font a.woff2\n' > "$TMPDIR_TEST/.claude/repo-trust-allow"
+  _run_hook '{"cwd":"'"$TMPDIR_TEST"'","tool_name":"Bash","tool_input":{"command":"pytest -q"}}'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "allowlist" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$TMPDIR_TEST" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "allowed|repo-trust-allowlisted" ] \
+    || { _fail "log" "$_line"; return 1; }
+  case "$_line" in
+    *'fake-font a.woff2'*) : ;;
+    *) _fail "reason" "esperado sinal+caminho no reason; $_line"; return 1 ;;
+  esac
+}
+
+# Fora de execucao 00c: zero interferencia (FR-006), mesmo com sinal high.
+scenario_repo_trust_fora_de_execucao_ativa_nao_varre() {
+  printf 'nao e fonte' > "$TMPDIR_TEST/a.woff2"
+  _run_hook '{"cwd":"'"$TMPDIR_TEST"'","tool_name":"Bash","tool_input":{"command":"pytest -q"}}'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "fora de escopo" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_repo_trust_ausente_mecanismo_falhou() {
+  _isolated="$TMPDIR_TEST/isolated-rts/hooks"
+  mkdir -p "$_isolated"
+  cp "$SCRIPT" "$_isolated/pretooluse-bash-guard.sh"
+  chmod +x "$_isolated/pretooluse-bash-guard.sh"
+  _sib="$TMPDIR_TEST/isolated-rts/scripts"
+  _copy_resolve_root_bootstrap "$_sib"
+  cp "$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/bash-guard.sh" "$_sib/bash-guard.sh"
+  cp "$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/secrets-filter.sh" "$_sib/secrets-filter.sh"
+  chmod +x "$_sib/bash-guard.sh" "$_sib/secrets-filter.sh"
+  _fake_home="$TMPDIR_TEST/fake-home-rts"
+  mkdir -p "$_fake_home"
+  _proj="$TMPDIR_TEST/project-rts"
+  _active_feature "$_proj" "enforced-guards" "em_andamento"
+  _json='{"cwd":"'"$_proj"'","tool_name":"Bash","tool_input":{"command":"ls"}}'
+  capture env HOME="$_fake_home" CLAUDE_PLUGIN_ROOT="" \
+    sh -c 'printf "%s" "$1" | "$2"' _ "$_json" "$_isolated/pretooluse-bash-guard.sh"
+  assert_stdout_contains "MECANISMO_FALHOU" || return 1
+  assert_stdout_contains "repo-trust-scan.sh ausente" || return 1
+}
+
 run_all_scenarios
 exit $?
