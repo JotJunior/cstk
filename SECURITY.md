@@ -69,6 +69,16 @@ URL whitelist. Every decision — allow or block — is appended as a line to
 `<target-project>/.claude/enforcement-log.jsonl`, with the command scrubbed
 by `secrets-filter.sh` **before** being truncated and written.
 
+Package installs on the host include `npm ci`, which runs the same lifecycle
+scripts as `npm install`. Before a command that runs project code (`pytest`,
+`npm test`, `make`, `go test`, `python`...), the hook also runs
+`repo-trust-scan.sh check` and blocks on a high-confidence sign of a
+tampered repository: an editor task that runs on folder open, a font file
+whose header is not a font, a `conftest.py`/`setup.py`/`__init__.py`/JS
+config that executes an encoded payload, or code hidden after 150+ blanks
+on one line. A reviewed finding is released per signal and path in
+`.claude/repo-trust-allow`, which is ignored when tracked by git.
+
 ## Release & supply-chain integrity
 
 - **Checksum, fail-closed.** `cstk serve` refuses to install a downloaded

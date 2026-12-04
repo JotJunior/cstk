@@ -130,7 +130,8 @@ _bg_check_blocklist_rules() {
   # (`docker compose exec api npm install zod` passa).
   # Segment-aware: fecha o bypass em que a mera coexistencia de
   # "docker run" liberava o comando inteiro (`npm install x; docker run y`).
-  if _bg_pkg_violation '(^|[[:space:]])(npm|pnpm|yarn|pip|pip3|gem|brew)[[:space:]]+(install|i|add|update|upgrade)\b'; then
+  # `npm ci` (issue #257) roda os mesmos lifecycle scripts do install.
+  if _bg_pkg_violation '(^|[[:space:]])(npm|pnpm|yarn|pip|pip3|gem|brew)[[:space:]]+(install|i|ci|add|update|upgrade)\b'; then
     _bg_emit_block "package-manager" "package install no host bloqueado (use 'docker exec/run' ou 'docker compose exec/run' como wrapper no MESMO segmento)"
     return 1
   fi
@@ -496,7 +497,7 @@ USO:
   bash-guard.sh check-whitelist --command "CMD" --whitelist-file FILE
   bash-guard.sh check           --command "CMD" --whitelist-file FILE
 
-Blocklist: sudo, npm/pip/cargo/go/brew install (sem docker exec/run no MESMO
+Blocklist: sudo, npm/pip/cargo/go/brew install (e npm ci) (sem docker exec/run no MESMO
 segmento), git push, kubectl apply, terraform apply/destroy, docker push,
 helm install/upgrade, aws cli mutativo, gcloud deploy, git reset --hard,
 git clean -f, rm -rf fora de areas temporarias (~, $HOME, .., .git, absoluto

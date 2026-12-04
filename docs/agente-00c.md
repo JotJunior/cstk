@@ -391,6 +391,22 @@ depend on the orchestrator remembering):
    use no inline shell, so this only matters for third-party skills, and an
    inline command that needs permission is not run at load anyway (Claude
    runs it through the Bash tool, already covered by `PreToolUse`).
+   **Repository trust scan** (issue #257): when the command runs project
+   code (`pytest`, `npm test`, `make`, `go test`, `python`, `uv run`...),
+   the hook also runs `repo-trust-scan.sh check` on the project root and
+   blocks on a high-confidence sign of a tampered repository:
+   `vscode-autorun` (`.vscode/tasks.json` or `*.code-workspace` with
+   `"runOn": "folderOpen"`), `fake-font` (`.woff`/`.woff2`/`.ttf`/`.otf`
+   whose header is not a font), `obfuscated-loader` (`conftest.py`,
+   `setup.py`, `__init__.py` or a JS config with `exec`/`eval`/`compile`/
+   `marshal.loads`/`new Function` next to an encoded payload) and
+   `hidden-code` (code after 150+ blanks on one line). The log category is
+   `repo-trust-<signal>`. A finding you reviewed is released per signal and
+   path in `.claude/repo-trust-allow` (`<signal|*> <path-glob>` per line),
+   which is ignored when it is tracked by git; the release is logged as
+   `allowed` with category `repo-trust-allowlisted`. `repo-trust-scan.sh
+   scan --root <project>` lists every finding, including the medium ones
+   that never block (`install-script`, `loader-network`).
 2. **`cstk serve` fail-closed by default**: absence of the package's `.sha256`
    blocks (`unverifiable-blocked`); explicit and audited bypass via
    `--allow-unverified`/`CSTK_SERVE_ALLOW_UNVERIFIED=1`; a checksum mismatch

@@ -37,6 +37,18 @@ scenario_blocklist_npm_install_bloqueado() {
   assert_stderr_contains "package-manager" || return 1
 }
 
+# npm ci roda os mesmos lifecycle scripts do install (issue #257).
+scenario_blocklist_npm_ci_bloqueado() {
+  capture "$SCRIPT" check-blocklist --command "npm ci"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "npm ci" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "package-manager" || return 1
+}
+
+scenario_blocklist_docker_exec_npm_ci_passa() {
+  capture "$SCRIPT" check-blocklist --command "docker compose exec web npm ci"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "docker npm ci" "$_CAPTURED_STDERR"; return 1; }
+}
+
 scenario_blocklist_docker_exec_npm_passa() {
   capture "$SCRIPT" check-blocklist --command "docker exec foo npm install"
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "docker exec npm" "$_CAPTURED_STDERR"; return 1; }
