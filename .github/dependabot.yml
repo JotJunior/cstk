@@ -1,0 +1,28 @@
+# Atualizacao das actions fixadas por SHA nos workflows (issue #257).
+#
+# Os workflows referenciam cada action pelo SHA do commit, com a versao em
+# comentario. Sem isto, o SHA so muda na mao e a action envelhece em
+# silencio. O Dependabot abre um PR que troca o SHA e o comentario juntos.
+#
+# Referencia das chaves:
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    # Para github-actions o valor e sempre "/": o Dependabot procura em
+    # /.github/workflows.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Versao nova so entra depois de 7 dias publicada (idade minima: da tempo
+    # de uma release adulterada ser descoberta e retirada). Nao vale para
+    # atualizacao de seguranca.
+    cooldown:
+      default-days: 7
+    # Um unico PR por semana com todas as actions.
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
