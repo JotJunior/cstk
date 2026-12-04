@@ -394,6 +394,34 @@ esquema de URL) eram **advisory**. Três frentes passaram a ser **enforced**
    `repo-trust-allowlisted`. `repo-trust-scan.sh scan --root <projeto>`
    lista todos os achados, inclusive os medium que nunca bloqueiam
    (`install-script`, `loader-network`).
+   **Segredos no commit** (issue #257): antes de um `git commit`, o hook
+   roda `commit-secrets-scan.sh check`, que usa o
+   [gitleaks](https://github.com/gitleaks/gitleaks) quando ele está
+   instalado. A varredura cobre o stage mais as mudanças não staged de
+   arquivos rastreados (superconjunto de propósito: cobre `git commit -a` e
+   `git commit <caminho>`) e bloqueia com a categoria `commit-secrets`.
+   `git add` na mesma chamada do `git commit` é negado
+   (`commit-stage-inline`): o hook roda antes do comando e só enxerga o que
+   já está no stage, então faça o stage em uma chamada e o commit na
+   seguinte. O bloco de atomic-commit faz stage e commit na mesma chamada;
+   por isso o `commit-mode.sh stage-derived` roda a mesma varredura no
+   índice logo depois do stage e sai com `4` quando há achado (o commit é
+   pulado e os arquivos ficam no stage). O `.gitleaks.toml` e o
+   `.gitleaksignore` do projeto valem como estão no `HEAD`; alterado ou
+   novo, o arquivo é ele mesmo um achado (`commit-secrets-policy-change`), e
+   o comentário `gitleaks:allow` na linha é ignorado. Falso positivo
+   revisado é liberado por regra e caminho em `.claude/commit-secrets-allow`
+   (`<regra|*> <glob>` por linha; `policy-change` para os arquivos de
+   política), ignorado quando versionado no git e registrado como
+   `commit-secrets-allowlisted`. O `stage-derived` deixa
+   `.claude/commit-secrets-allow` e `.claude/repo-trust-allow` fora do
+   stage, para que a liberação escrita no meio da execução não seja
+   commitada e depois ignorada. Sem gitleaks o commit passa e a linha do
+   log sai com a categoria `commit-secrets-skipped`. Varredura que falha ou
+   passa do limite de tempo (2 segundos por execução dentro do hook)
+   bloqueia como `MECANISMO_FALHOU`. Fora do alcance: commit criado por
+   `git merge`, `git cherry-pick`, `git revert` e `git rebase`, e commit em
+   repositório diferente da raiz do projeto.
 2. **`cstk serve` fail-closed por padrão**: ausência de `.sha256` do pacote
    bloqueia (`unverifiable-blocked`); bypass explícito e auditado via
    `--allow-unverified`/`CSTK_SERVE_ALLOW_UNVERIFIED=1`; divergência de
