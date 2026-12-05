@@ -247,8 +247,13 @@ export interface WatcherExecutionRow {
   status: string | null;
   /** Caminho do projeto-alvo persistido pelo ingest (schema v9, cstk >= 5.19);
    *  null em db v8 (coluna ausente) ou execucao sem o campo no state.json.
-   *  UNTRUSTED — validar via validateProjectRootPath() antes de usar. */
+   *  UNTRUSTED — resolver via resolveRecordedProjectPath() antes de usar. */
   target_project_path: string | null;
+  /** Nome da sessao `cstk session` da execucao (schema v8,
+   *  `.execution.session_name`); null fora de worktree ou em db sem a
+   *  coluna. UNTRUSTED — so serve para derivar o checkout principal de uma
+   *  worktree removida (lib/project-root.ts). */
+  session: string | null;
 }
 
 /**
@@ -267,9 +272,10 @@ export function listExecutionsForWatcher(db: Database.Database): WatcherExecutio
   const pathCol = hasColumn(db, 'executions', 'target_project_path')
     ? 'target_project_path'
     : 'NULL as target_project_path';
+  const sessionCol = hasColumn(db, 'executions', 'session') ? 'session' : 'NULL as session';
   return db
     .prepare(`
-      SELECT project, ${featureCol}, ${idCol}, status, ${pathCol}
+      SELECT project, ${featureCol}, ${idCol}, status, ${pathCol}, ${sessionCol}
       FROM executions
     `)
     .all() as WatcherExecutionRow[];
@@ -280,20 +286,25 @@ export function listExecutionsForWatcher(db: Database.Database): WatcherExecutio
  * executions.target_project_path) — QUALQUER status. Alimenta a descoberta
  * via filesystem do watcher: um `state.json` de feature nova em projeto ja
  * conhecido pode existir no disco antes de qualquer linha em `executions`.
- * Valores UNTRUSTED (Principio V) — o consumidor valida via
- * validateProjectRootPath(). Nunca lanca; coluna ausente (db v8) ⇒ [].
+ * Cada raiz vem com a sessao `cstk session` que a gravou (null fora de
+ * worktree), para o consumidor achar o checkout principal quando a worktree
+ * ja foi removida. Valores UNTRUSTED (Principio V) — o consumidor resolve via
+ * resolveRecordedProjectPath(). Nunca lanca; coluna ausente (db v8) ⇒ [].
  */
-export function listKnownProjectRoots(db: Database.Database): string[] {
+export function listKnownProjectRoots(
+  db: Database.Database
+): Array<{ path: string; session: string | null }> {
   try {
     if (!hasColumn(db, 'executions', 'target_project_path')) return [];
+    const sessionCol = hasColumn(db, 'executions', 'session') ? 'session' : 'NULL';
     const rows = db
       .prepare(`
-        SELECT DISTINCT target_project_path AS p
+        SELECT DISTINCT target_project_path AS p, ${sessionCol} AS s
         FROM executions
         WHERE target_project_path IS NOT NULL AND TRIM(target_project_path) != ''
       `)
-      .all() as Array<{ p: string }>;
-    return rows.map(r => r.p);
+      .all() as Array<{ p: string; s: string | null }>;
+    return rows.map(r => ({ path: r.p, session: r.s }));
   } catch {
     return [];
   }

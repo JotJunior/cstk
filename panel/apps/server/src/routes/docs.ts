@@ -79,7 +79,7 @@ function resolveFeatureDir(
   project: string,
   feature: string
 ): FeatureDirResolution {
-  const projectRoot = resolveProjectRoot(db, project);
+  const projectRoot = resolveProjectRoot(db, project, feature);
   if (!projectRoot) return { ok: false, reason: 'project-path-unresolved' };
   try {
     accessSync(projectRoot, fsConstants.R_OK);

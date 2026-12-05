@@ -6,7 +6,16 @@
  *   1. CSTK_PROJECT_PATHS (config explicita do operador — SEMPRE vence)
  *   2. executions.target_project_path da knowledge.db (coluna aditiva do
  *      schema v9, cstk >= 5.19: o ingest persiste o
- *      `.execution.target_project_path` do state.json)
+ *      `.execution.target_project_path` do state.json). Primeiro a execucao
+ *      da propria feature, depois as demais do projeto, da mais recente para
+ *      a mais antiga — a primeira que resolver vence.
+ *   2b. Execucao rodada numa worktree de `cstk session` ja removida pelo
+ *      `cstk session end`: o caminho gravado nao existe mais, mas o checkout
+ *      principal sim. `cli/lib/session.sh` (`_session_session_path`) monta a
+ *      worktree como `<pai-do-repo>/<nome-do-repo>-<sessao>`, e a sessao fica
+ *      em executions.session (`.execution.session_name`, schema v8); com os
+ *      dois, o checkout e `<pai>/<nome-do-repo>`. Sem isso, toda feature
+ *      entregue por worktree perdia os docs no painel ao fechar a sessao.
  *   3. null → consumidores degradam graciosamente (FR-012), identico ao
  *      comportamento pre-v9.
  *
@@ -18,7 +27,7 @@
  */
 import { realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveProjectPath } from '../config.js';
 import { hasColumn } from '../db/columns.js';
@@ -98,29 +107,96 @@ export function validateProjectRootPath(raw: unknown): string | null {
   }
 }
 
+/** Nome de sessao aceito na derivacao — o mesmo alfabeto que o
+ *  `cstk session start` aceita para `<name>` (sem `/`, sem `..`). */
+const SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /**
- * Le o target_project_path da execucao mais recente do projeto na
- * knowledge.db. Tolerante a coluna ausente (db v8 de cstk antigo →
- * hasColumn false → null, mesmo contrato aditivo de db/columns.ts).
+ * Checkout principal de uma worktree de `cstk session` que ja foi removida.
+ * `raw` e o caminho gravado da worktree (`<pai>/<repo>-<sessao>`) e `session`
+ * o nome da sessao; ambos UNTRUSTED. Retorna `<pai>/<repo>` canonicalizado
+ * quando: a worktree nao existe mais (existindo, ela mesma e a raiz certa),
+ * o nome termina em `-<sessao>`, e o candidato passa por
+ * validateProjectRootPath e tem `.git` DIRETORIO (checkout principal; numa
+ * worktree `.git` e arquivo). Qualquer outra coisa ⇒ null. NUNCA lanca.
+ */
+export function mainCheckoutForRemovedWorktree(raw: unknown, session: unknown): string | null {
+  if (typeof raw !== 'string' || typeof session !== 'string') return null;
+  const path = raw.trim();
+  const name = session.trim();
+  if (path === '' || !SESSION_NAME_RE.test(name) || name.includes('..')) return null;
+  try {
+    statSync(path);
+    return null; // worktree ainda existe: nao e o caso desta funcao
+  } catch {
+    // ausente — segue para a derivacao
+  }
+  const leaf = basename(path);
+  const suffix = `-${name}`;
+  if (!leaf.endsWith(suffix) || leaf.length === suffix.length) return null;
+  const candidate = validateProjectRootPath(join(dirname(path), leaf.slice(0, -suffix.length)));
+  if (candidate === null) return null;
+  try {
+    return statSync(join(candidate, '.git')).isDirectory() ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve UMA linha da db: o caminho gravado, se ainda valido; senao o
+ * checkout principal da worktree removida. Usada pelo watcher, que ja tem a
+ * linha em maos (a conexao com a db fechou antes da validacao).
+ */
+export function resolveRecordedProjectPath(raw: unknown, session: unknown): string | null {
+  return validateProjectRootPath(raw) ?? mainCheckoutForRemovedWorktree(raw, session);
+}
+
+/** Teto de pares (caminho, sessao) distintos sondados por resolucao — cada
+ *  um custa alguns stat/realpath; projetos com centenas de execucoes nao
+ *  devem transformar uma requisicao em varredura longa. */
+const MAX_PATH_CANDIDATES = 50;
+
+/**
+ * Le o caminho do projeto na knowledge.db. Considera os pares distintos
+ * (target_project_path, session) do projeto, com os da `feature` pedida
+ * primeiro e depois por recencia, e devolve o primeiro que
+ * resolveRecordedProjectPath aceitar. Tolerante a colunas ausentes: db v8
+ * (sem target_project_path) ⇒ null; sem `session`/`feature` a derivacao ou a
+ * preferencia por feature apenas nao se aplicam (mesmo contrato aditivo de
+ * db/columns.ts).
  */
 export function dbTargetProjectPath(
   db: Database.Database,
-  project: string
+  project: string,
+  feature?: string | null
 ): string | null {
   try {
     if (!hasColumn(db, 'executions', 'target_project_path')) return null;
-    const row = db
+    const hasSession = hasColumn(db, 'executions', 'session');
+    const sessionCol = hasSession ? 'session' : 'NULL';
+    const groupBy = hasSession ? 'target_project_path, session' : 'target_project_path';
+    const hasFeature = hasColumn(db, 'executions', 'feature');
+    const wantFeature = hasFeature && typeof feature === 'string' && feature !== '';
+    const featureRank = wantFeature ? 'MAX(CASE WHEN feature = @feature THEN 1 ELSE 0 END)' : '0';
+    const rows = db
       .prepare(
-        `SELECT target_project_path AS p
+        `SELECT target_project_path AS p, ${sessionCol} AS s,
+                ${featureRank} AS own, MAX(started_at) AS last, MAX(id) AS lastId
          FROM executions
-         WHERE project = ?
+         WHERE project = @project
            AND target_project_path IS NOT NULL
            AND TRIM(target_project_path) != ''
-         ORDER BY started_at DESC, id DESC
-         LIMIT 1`
+         GROUP BY ${groupBy}
+         ORDER BY own DESC, last DESC, lastId DESC
+         LIMIT ${MAX_PATH_CANDIDATES}`
       )
-      .get(project) as { p: string } | undefined;
-    return row === undefined ? null : validateProjectRootPath(row.p);
+      .all(wantFeature ? { project, feature } : { project }) as Array<{ p: string; s: string | null }>;
+    for (const row of rows) {
+      const resolved = resolveRecordedProjectPath(row.p, row.s);
+      if (resolved !== null) return resolved;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -128,15 +204,17 @@ export function dbTargetProjectPath(
 
 /**
  * Cadeia completa: config do operador (CSTK_PROJECT_PATHS) > knowledge.db
- * (validada) > null. `db` null (falha de abertura/schema-mismatch) degrada
- * para o comportamento pre-v9 (so env).
+ * (validada, preferindo a `feature` quando informada) > null. `db` null
+ * (falha de abertura/schema-mismatch) degrada para o comportamento pre-v9
+ * (so env).
  */
 export function resolveProjectRoot(
   db: Database.Database | null,
-  project: string
+  project: string,
+  feature?: string | null
 ): string | null {
   const fromEnv = resolveProjectPath(project);
   if (fromEnv !== null) return fromEnv;
   if (db === null) return null;
-  return dbTargetProjectPath(db, project);
+  return dbTargetProjectPath(db, project, feature);
 }
