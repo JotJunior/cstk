@@ -23,6 +23,8 @@ import {
   validateProjectRootPath,
   dbTargetProjectPath,
   resolveProjectRoot,
+  mainCheckoutForRemovedWorktree,
+  resolveRecordedProjectPath,
 } from '../../src/lib/project-root.js';
 import { openDb } from '../../src/db/open.js';
 import { DEFAULT_SCHEMA_VERSIONS } from '../../src/config.js';
@@ -198,5 +200,138 @@ describe('resolveProjectRoot (cadeia env > db > null)', () => {
       expect(resolveProjectRoot(opened.db, 'proj')).toBe(projDir);
       opened.db.close();
     }
+  });
+});
+
+/** Fixture com as colunas `feature` e `session` (schema v8+) — execucoes
+ *  rodadas em worktree de `cstk session`. */
+function makeSessionDb(): Database.Database {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE executions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    feature TEXT,
+    started_at TEXT,
+    session TEXT,
+    target_project_path TEXT
+  )`);
+  return db;
+}
+
+function insertSessionExec(
+  db: Database.Database,
+  row: { project: string; feature: string; startedAt: string; session: string | null; path: string }
+): void {
+  db.prepare(
+    'INSERT INTO executions (project, feature, started_at, session, target_project_path) VALUES (?, ?, ?, ?, ?)'
+  ).run(row.project, row.feature, row.startedAt, row.session, row.path);
+}
+
+/** Checkout principal: diretorio com `.git` DIRETORIO, como um clone real. */
+function makeMainCheckout(name: string): string {
+  const dir = join(base, name);
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  return dir;
+}
+
+describe('mainCheckoutForRemovedWorktree (worktree de cstk session removida)', () => {
+  it('worktree removida => checkout principal <pai>/<repo>', () => {
+    const main = makeMainCheckout('App');
+    expect(mainCheckoutForRemovedWorktree(join(base, 'App-cobranca'), 'cobranca')).toBe(main);
+  });
+
+  it('worktree ainda existente => null (ela mesma e a raiz certa)', () => {
+    makeMainCheckout('App');
+    mkdirSync(join(base, 'App-cobranca'));
+    expect(mainCheckoutForRemovedWorktree(join(base, 'App-cobranca'), 'cobranca')).toBeNull();
+  });
+
+  it('nome que nao termina em -<sessao> => null', () => {
+    makeMainCheckout('App');
+    expect(mainCheckoutForRemovedWorktree(join(base, 'App-outra'), 'cobranca')).toBeNull();
+    expect(mainCheckoutForRemovedWorktree(join(base, '-cobranca'), 'cobranca')).toBeNull();
+  });
+
+  it('candidato sem .git diretorio (ou com .git arquivo, de worktree) => null', () => {
+    mkdirSync(join(base, 'SemGit'));
+    expect(mainCheckoutForRemovedWorktree(join(base, 'SemGit-x'), 'x')).toBeNull();
+    const wt = join(base, 'OutraWorktree');
+    mkdirSync(wt);
+    writeFileSync(join(wt, '.git'), 'gitdir: /algum/lugar\n');
+    expect(mainCheckoutForRemovedWorktree(join(base, 'OutraWorktree-x'), 'x')).toBeNull();
+  });
+
+  it('sessao ausente, vazia ou com caractere fora do alfabeto => null', () => {
+    makeMainCheckout('App');
+    const raw = join(base, 'App-cobranca');
+    expect(mainCheckoutForRemovedWorktree(raw, null)).toBeNull();
+    expect(mainCheckoutForRemovedWorktree(raw, '')).toBeNull();
+    expect(mainCheckoutForRemovedWorktree(raw, '../cobranca')).toBeNull();
+    expect(mainCheckoutForRemovedWorktree(raw, 'a/b')).toBeNull();
+  });
+
+  it('candidato em zona proibida => null', () => {
+    // ~/.claude-x removido + sessao x => candidato ~/.claude (zona proibida)
+    expect(mainCheckoutForRemovedWorktree(join(homedir(), '.claude-x'), 'x')).toBeNull();
+  });
+});
+
+describe('resolveRecordedProjectPath', () => {
+  it('caminho valido vence; removido cai para o checkout principal', () => {
+    const main = makeMainCheckout('App');
+    const wt = join(base, 'App-viva');
+    mkdirSync(wt);
+    expect(resolveRecordedProjectPath(wt, 'viva')).toBe(wt);
+    expect(resolveRecordedProjectPath(join(base, 'App-morta'), 'morta')).toBe(main);
+    expect(resolveRecordedProjectPath(join(base, 'App-morta'), null)).toBeNull();
+  });
+});
+
+describe('dbTargetProjectPath com worktrees removidas e preferencia por feature', () => {
+  it('todas as worktrees removidas => checkout principal (caso real do painel)', () => {
+    const main = makeMainCheckout('App');
+    const db = makeSessionDb();
+    insertSessionExec(db, { project: 'App', feature: 'cobranca', startedAt: '2026-11-22T21:22:04Z', session: 'cobranca', path: join(base, 'App-cobranca') });
+    insertSessionExec(db, { project: 'App', feature: 'chat', startedAt: '2026-12-02T11:11:33Z', session: 'chat', path: join(base, 'App-chat') });
+    expect(dbTargetProjectPath(db, 'App', 'cobranca')).toBe(main);
+    expect(dbTargetProjectPath(db, 'App')).toBe(main);
+    db.close();
+  });
+
+  it('caminho mais recente invalido e sem derivacao => tenta o proximo', () => {
+    const older = join(base, 'antigo');
+    mkdirSync(older);
+    const db = makeSessionDb();
+    insertSessionExec(db, { project: 'P', feature: 'a', startedAt: '2026-07-01T00:00:00Z', session: null, path: older });
+    insertSessionExec(db, { project: 'P', feature: 'b', startedAt: '2026-07-02T00:00:00Z', session: null, path: join(base, 'sumiu') });
+    expect(dbTargetProjectPath(db, 'P')).toBe(older);
+    db.close();
+  });
+
+  it('a worktree viva da propria feature vence a execucao mais recente de outra', () => {
+    makeMainCheckout('App');
+    const own = join(base, 'App-cobranca');
+    const other = join(base, 'App-chat');
+    mkdirSync(own);
+    mkdirSync(other);
+    const db = makeSessionDb();
+    insertSessionExec(db, { project: 'App', feature: 'cobranca', startedAt: '2026-11-22T00:00:00Z', session: 'cobranca', path: own });
+    insertSessionExec(db, { project: 'App', feature: 'chat', startedAt: '2026-12-02T00:00:00Z', session: 'chat', path: other });
+    expect(dbTargetProjectPath(db, 'App', 'cobranca')).toBe(own);
+    expect(dbTargetProjectPath(db, 'App', 'chat')).toBe(other);
+    expect(dbTargetProjectPath(db, 'App')).toBe(other);
+    db.close();
+  });
+
+  it('resolveProjectRoot repassa a feature para a db', () => {
+    makeMainCheckout('App');
+    const own = join(base, 'App-cobranca');
+    mkdirSync(own);
+    mkdirSync(join(base, 'App-chat'));
+    const db = makeSessionDb();
+    insertSessionExec(db, { project: 'App', feature: 'cobranca', startedAt: '2026-11-22T00:00:00Z', session: 'cobranca', path: own });
+    insertSessionExec(db, { project: 'App', feature: 'chat', startedAt: '2026-12-02T00:00:00Z', session: 'chat', path: join(base, 'App-chat') });
+    expect(resolveProjectRoot(db, 'App', 'cobranca')).toBe(own);
+    db.close();
   });
 });

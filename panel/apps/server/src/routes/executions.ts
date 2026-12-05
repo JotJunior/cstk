@@ -131,7 +131,7 @@ export async function executionRoutes(server: FastifyInstance): Promise<void> {
       // ultima tentativa de ingestao em background para este state-dir pode
       // ter falhado. Granularidade restrita ao detalhe (2.4.2 — a listagem
       // GET /executions permanece inalterada).
-      const watcherProjectPath = resolveProjectRoot(db, row.project);
+      const watcherProjectPath = resolveProjectRoot(db, row.project, row.feature);
       if (watcherProjectPath) {
         const watcherStateDir = deriveStateDir(watcherProjectPath, row.feature);
         if (watcherStateDir && isWatcherDegraded(getWatcherCacheEntry(watcherStateDir))) {

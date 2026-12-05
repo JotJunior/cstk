@@ -39,7 +39,7 @@ import {
   type WatcherExecutionRow,
 } from '../db/queries/executions.js';
 import { listConfiguredProjectPaths, resolveProjectPath } from '../config.js';
-import { validateProjectRootPath } from '../lib/project-root.js';
+import { resolveRecordedProjectPath } from '../lib/project-root.js';
 
 // ---------------------------------------------------------------------------
 // Constantes / defaults configuraveis via env (task 2.1.1, 2.3.4)
@@ -384,7 +384,7 @@ export async function runWatcherTick(opts: WatcherTickOptions): Promise<WatcherT
   const openResult = openDb(opts.dbPath, opts.supportedSchemaVersions);
 
   let rows: WatcherExecutionRow[] = [];
-  let dbRootsRaw: string[] = [];
+  let dbRootsRaw: Array<{ path: string; session: string | null }> = [];
   let degradedDb = false;
   if (openResult.ok) {
     try {
@@ -422,7 +422,8 @@ export async function runWatcherTick(opts: WatcherTickOptions): Promise<WatcherT
     // (schema v9; a conexao com a db ja fechou — o valor UNTRUSTED viaja na
     // row e e validado aqui: realpath + diretorio + zonas proibidas).
     const projectPath =
-      resolveProjectPath(row.project) ?? validateProjectRootPath(row.target_project_path);
+      resolveProjectPath(row.project) ??
+      resolveRecordedProjectPath(row.target_project_path, row.session);
     if (!projectPath) { skipped++; continue; } // FR-008/FR-012 — projeto nao mapeado
 
     const stateDir = deriveStateDir(projectPath, row.feature);
@@ -438,7 +439,8 @@ export async function runWatcherTick(opts: WatcherTickOptions): Promise<WatcherT
   const knownStateDirs = new Set<string>();
   for (const row of rows) {
     const projectPath =
-      resolveProjectPath(row.project) ?? validateProjectRootPath(row.target_project_path);
+      resolveProjectPath(row.project) ??
+      resolveRecordedProjectPath(row.target_project_path, row.session);
     if (!projectPath) continue;
     const stateDir = deriveStateDir(projectPath, row.feature);
     if (stateDir) knownStateDirs.add(stateDir);
@@ -451,7 +453,7 @@ export async function runWatcherTick(opts: WatcherTickOptions): Promise<WatcherT
   const rootCandidates = [
     ...listConfiguredProjectPaths(),
     ...dbRootsRaw
-      .map(validateProjectRootPath)
+      .map(r => resolveRecordedProjectPath(r.path, r.session))
       .filter((p): p is string => p !== null),
   ];
   const seenRootReal = new Set<string>();
