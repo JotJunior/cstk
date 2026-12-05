@@ -65,11 +65,57 @@ session-scope.sh check --projeto-alvo-path <PAP> $_scope_allow || exit 3
 > — ver "Fronteira command↔orquestrador" em `agente-00c-orchestrator.md`.
 
 ```bash
-state-lock.sh acquire --state-dir <SD>
+state-lock.sh acquire --state-dir <SD> \
+  || state-lock.sh acquire --state-dir <SD> --force
 ```
 
-Exit 3 = outra execucao em andamento neste projeto. Aborte com mensagem
-clara apontando para `/agente-00c-abort` ou aguardar conclusao.
+Quem fez o `acquire` da onda anterior foi um shell EFEMERO do command pai,
+que morre assim que o Bash retorna: "dono morto" e o estado normal de um
+lock que o pai nao chegou a liberar. O `--force` readquire
+(`DIAG|warning|lock-force-acquired`) quando o dono esta morto E a ultima
+onda esta FECHADA; recusa com exit 3 quando o dono esta VIVO
+(`lock-force-denied-owner-alive`), quando ha onda ABERTA
+(`lock-force-denied-wave-open`) ou quando o estado nao pode ser lido
+(`lock-force-denied-state-unreadable`). Mesmo fallback do
+`/feature-00c-resume` (issue #258).
+
+Recusa do `--force` NAO se resolve insistindo. Dono vivo ou estado
+ilegivel: aborte com mensagem clara apontando para `/agente-00c-abort` ou
+aguardar conclusao. Onda aberta: bloco abaixo.
+
+**Lock negado com onda ABERTA: onda interrompida (issue #258).** Fechar o
+terminal no meio de uma onda mata o subagente orquestrador e deixa o lock
+detido e a onda aberta; o `--force` recusa com
+`lock-force-denied-wave-open` e a retomada trava aqui. Consulte:
+
+```bash
+WK_OUT=$(state-ondas.sh wakeup-check --state-dir <SD> 2>/dev/null) || WK_OUT=""
+```
+
+- `stalled (wave-open last-activity=<ISO> idle-seconds=<N>)`: a ultima tool
+  call registrada da onda e antiga. E INDICIO de sessao encerrada, nao
+  prova — um comando longo em background ou outra sessao executando a onda
+  produzem o mesmo sinal. Pergunte ao operador, com `<ISO>` e os minutos:
+  "A onda esta aberta e a ultima tool call foi em <ISO> (ha <N/60> min).
+  Nenhuma outra sessao esta executando esta onda? Fechar a onda
+  interrompida sem avancar a etapa e retomar?"
+- `ok (wave-open)`: nao ha tool call registrada com horario (hook de tick
+  nao registrado, onda recem-aberta) ou a ultima e recente. NAO afirme que
+  a onda morreu; diga isso ao operador e faca a mesma pergunta so se ELE
+  declarar que nenhuma sessao esta executando a onda.
+
+Com a confirmacao do operador (nunca por conta propria):
+
+```bash
+state-lock.sh acquire --state-dir <SD> --force-abandoned || exit 3
+# Em execute-task, acrescente --tasks-md <tasks.md da feature>.
+state-ondas.sh close-interrupted --state-dir <SD> --cause session-lost
+```
+
+`--force-abandoned` ainda recusa se o dono do lock estiver VIVO. O
+`close-interrupted` fecha a onda SEM avancar a fase (o `reconcile-wave`
+daria a etapa como concluida); a retomada segue o fluxo normal e a proxima
+onda continua a mesma etapa. Sem confirmacao: libere nada, `exit 3`.
 
 ### 3. Validar estado
 
@@ -424,6 +470,37 @@ campo `Schedule intent: ...`).
 > no `agente-00c-orchestrator.md`). Reforco de prompt nao resolve; o PAI
 > trata o fechamento como rede de seguranca OBRIGATORIA a CADA retorno.
 
+**Onda interrompida pelo operador (issue #258)** — confira ISTO antes do
+gate e do `reconcile-wave`. O subagente roda em segundo plano e o retorno
+do spawn chega como notificacao de tarefa. Quando o operador para o
+subagente pela interface, a notificacao traz `<status>killed</status>` e
+o resumo `was stopped by user` (observado no Claude Code 2.1.337, spike de
+2026-12-04). Nesse caso a etapa NAO foi concluida, e o `reconcile-wave`
+abaixo a daria como concluida e avancaria `current_stage`. Feche a onda
+sem avancar:
+
+```bash
+# Em execute-task, acrescente --tasks-md <tasks.md da feature>.
+CI_RC=0
+CI_OUT=$(state-ondas.sh close-interrupted --state-dir <SD> --cause operator-stop 2>&1) || CI_RC=$?
+```
+
+Com `<status>killed</status>`, nesta invocacao:
+
+- `CI_RC=0`: a onda esta fechada com a fase intacta. Pule o gate de testes;
+  o `reconcile-wave` abaixo vira no-op.
+- `CI_RC` diferente de 0: NAO chame o `reconcile-wave` (ele avancaria a
+  fase). A onda fica aberta e o `/agente-00c-resume` a trata; repasse `$CI_OUT` ao
+  operador.
+- NAO capture nem derive `Schedule intent` e NAO chame `ScheduleWakeup`: o
+  operador parou a execucao de proposito.
+- Siga com resumo da onda, ingestao e liberacao do lock normalmente, e
+  informe: `Onda interrompida em <fase>; nada foi agendado. Retome com
+  /agente-00c-resume.`
+
+O sinal e o `<status>` da notificacao, nunca o texto livre do subagente.
+Qualquer outro status segue o fluxo normal abaixo.
+
 Chame `reconcile-wave` SEMPRE, AINDA com o lock ativo (antes do §7), pois
 ele escreve no state.json. E idempotente: no-op se o orquestrador JA
 fechou a onda (sem double-count); se a deixou aberta, fecha
@@ -500,6 +577,10 @@ state-lock.sh release --state-dir <SD>
 ```
 
 ### 8. Schedule da proxima onda (CRITICO — ver nota no orchestrator)
+
+> **Excecao (issue #258)**: se o retorno do spawn foi a notificacao
+> `<status>killed</status>` (onda fechada por `close-interrupted --cause
+> operator-stop` acima), NAO capture, NAO derive e NAO agende nada.
 
 Identico ao passo 5 de `/agente-00c`: o orquestrador (sub-agent) nao pode
 disparar `ScheduleWakeup` sobrevivente — apenas DECIDE os parametros e os

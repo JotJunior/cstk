@@ -359,6 +359,15 @@ _is_internal_test() {
       # command portador. Se a fonte sumir, volta a ser orfao real.
       [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
       return 1 ;;
+    test_command-interrupted-wave.sh)
+      # Smoke textual (issue #258): notificacao `killed` => close-interrupted
+      # antes do gate e do reconcile-wave nos 4 commands pai, e caminho de
+      # onda aberta (wakeup-check + confirmacao + --force-abandoned) nos 2
+      # resumes. Assert no .md, nao em um unico script (subcomandos cobertos
+      # por test_state-ondas.sh) — existence-guarded ao command portador.
+      # Se a fonte sumir, volta a ser orfao real.
+      [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
+      return 1 ;;
     test_command-wakeup-schedule.sh)
       # Smoke textual (issue #248): record-schedule apos ScheduleWakeup nos
       # 4 commands pai e wakeup-check nos 2 resumes. Assert no .md, nao em

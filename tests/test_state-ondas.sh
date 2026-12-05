@@ -450,6 +450,143 @@ scenario_wakeup_check_state_ausente_exit_1() {
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit esperado 1" "obtido $_CAPTURED_EXIT"; return 1; }
 }
 
+# ---------- onda interrompida: wakeup-check stalled + close-interrupted (issue #258) ----------
+
+scenario_wakeup_check_onda_aberta_parada_e_stalled() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$SCRIPT" start --state-dir "$_sd"
+  # sidecar do hook de tick: ultima tool call registrada as 10:00:00
+  printf '2026-12-04T09:58:00Z\n2026-12-04T10:00:00Z\n' > "$_sd/tool-call-ticks.log"
+  # 10:20 = 1200s parada, abaixo do default 1800
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-12-04T10:20:00Z
+  [ "$_CAPTURED_STDOUT" = "ok (wave-open)" ] || { _fail "abaixo do limite" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  case "$_CAPTURED_STDERR" in *DIAG\|*) _fail "abaixo do limite nao emite DIAG" "$_CAPTURED_STDERR"; return 1 ;; esac
+  # 11:00 = 3600s parada
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-12-04T11:00:00Z
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "stalled e exit 0" "obtido $_CAPTURED_EXIT"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "stalled (wave-open last-activity=2026-12-04T10:00:00Z idle-seconds=3600)" ] \
+    || { _fail "stalled" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  assert_stderr_contains "DIAG|warning|wave-open-stalled|" || return 1
+  # limite configuravel
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-12-04T10:20:00Z --stall-seconds 600
+  assert_stdout_contains "stalled (wave-open last-activity=2026-12-04T10:00:00Z idle-seconds=1200)" || return 1
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --stall-seconds x
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "stall invalido exit 2" "obtido $_CAPTURED_EXIT"; return 1; }
+}
+
+# Sem registro de atividade com horario nao ha o que afirmar: a resposta
+# continua `ok (wave-open)`, por mais antiga que a onda seja.
+scenario_wakeup_check_onda_aberta_sem_tick_legivel_nao_afirma() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$SCRIPT" start --state-dir "$_sd"
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2030-01-01T00:00:00Z
+  [ "$_CAPTURED_STDOUT" = "ok (wave-open)" ] || { _fail "sem sidecar" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  printf 'tick\n' > "$_sd/tool-call-ticks.log"
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2030-01-01T00:00:00Z
+  [ "$_CAPTURED_STDOUT" = "ok (wave-open)" ] || { _fail "tick ilegivel" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
+scenario_close_interrupted_fecha_sem_avancar_a_fase() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$RW" set --state-dir "$_sd" --field '.current_stage' --value '"plan"'
+  capture "$SCRIPT" start --state-dir "$_sd"
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause operator-stop
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "closed-interrupted (phase=plan cause=operator-stop)" ] \
+    || { _fail "stdout" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  assert_stderr_contains "DIAG|warning|wave-interrupted-closed|" || return 1
+  capture "$SCRIPT" wave-status --state-dir "$_sd"
+  [ "$_CAPTURED_STDOUT" = "closed" ] || { _fail "onda fechada" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.current_stage'
+  [ "$_CAPTURED_STDOUT" = "plan" ] || { _fail "fase nao pode avancar" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.waves[-1].termination_reason'
+  [ "$_CAPTURED_STDOUT" = "threshold_proxy_atingido" ] || { _fail "motivo" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.next_instruction'
+  assert_stdout_contains "Continuar etapa plan" || return 1
+  assert_stdout_contains "parado pelo operador" || return 1
+  capture "$RW" get --state-dir "$_sd" --field '.execution.status'
+  [ "$_CAPTURED_STDOUT" = "em_andamento" ] || { _fail "status segue em_andamento" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
+# Chamar de novo (ou depois de o orquestrador fechar a onda) nao conta a
+# onda em dobro nem reescreve a instrucao.
+scenario_close_interrupted_idempotente_e_noop_sem_onda_aberta() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  [ "$_CAPTURED_STDOUT" = "noop (none)" ] || { _fail "sem onda" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$SCRIPT" start --state-dir "$_sd"
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  assert_stdout_contains "closed-interrupted (" || return 1
+  capture "$RW" get --state-dir "$_sd" --field '.accumulated_metrics.waves_total'
+  _wt=$_CAPTURED_STDOUT
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit 2a chamada" "$_CAPTURED_EXIT"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "noop (closed)" ] || { _fail "2a chamada" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.accumulated_metrics.waves_total'
+  [ "$_CAPTURED_STDOUT" = "$_wt" ] || { _fail "waves_total em dobro" "antes=$_wt depois=$_CAPTURED_STDOUT"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.next_instruction'
+  assert_stdout_contains "sessao encerrada com a onda aberta" || return 1
+}
+
+# O reconcile-wave avancaria a fase; depois do close-interrupted ele vira no-op.
+scenario_close_interrupted_torna_reconcile_wave_noop() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$RW" set --state-dir "$_sd" --field '.current_stage' --value '"plan"'
+  capture "$SCRIPT" start --state-dir "$_sd"
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause operator-stop
+  capture "$SCRIPT" reconcile-wave --state-dir "$_sd" --terminal-phase review-task
+  [ "$_CAPTURED_STDOUT" = "noop (closed)" ] || { _fail "reconcile" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.current_stage'
+  [ "$_CAPTURED_STDOUT" = "plan" ] || { _fail "fase" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
+# Fluxo do resume apos terminal fechado no meio da onda: lock detido por
+# dono morto + onda aberta. `--force` recusa (issue #182); o caminho
+# confirmado pelo operador e `--force-abandoned` + close-interrupted.
+scenario_close_interrupted_fluxo_de_retomada_com_lock_orfao() {
+  _sd="$TMPDIR_TEST/state"
+  _lock="$(dirname "$SCRIPT")/state-lock.sh"
+  _init_state "$_sd"
+  capture "$RW" set --state-dir "$_sd" --field '.current_stage' --value '"plan"'
+  capture "$SCRIPT" start --state-dir "$_sd"
+  _dead=$(sh -c 'echo $$')
+  capture "$_lock" acquire --state-dir "$_sd" --owner-pid "$_dead"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "fixture lock" "$_CAPTURED_STDERR"; return 1; }
+  capture "$_lock" acquire --state-dir "$_sd"
+  [ "$_CAPTURED_EXIT" = 3 ] || { _fail "acquire com lock detido" "obtido $_CAPTURED_EXIT"; return 1; }
+  capture "$_lock" acquire --state-dir "$_sd" --force
+  [ "$_CAPTURED_EXIT" = 3 ] || { _fail "--force com onda aberta deveria recusar" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "lock-force-denied-wave-open" || return 1
+  capture "$_lock" acquire --state-dir "$_sd" --force-abandoned
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "--force-abandoned" "$_CAPTURED_STDERR"; return 1; }
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  [ "$_CAPTURED_STDOUT" = "closed-interrupted (phase=plan cause=session-lost)" ] \
+    || { _fail "close-interrupted" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.current_stage'
+  [ "$_CAPTURED_STDOUT" = "plan" ] || { _fail "fase" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  # com a onda fechada, a proxima retomada nao precisa mais do override
+  capture "$_lock" release --state-dir "$_sd"
+  capture "$_lock" acquire --state-dir "$_sd" --owner-pid "$_dead"
+  capture "$_lock" acquire --state-dir "$_sd" --force
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "--force com onda fechada" "$_CAPTURED_STDERR"; return 1; }
+}
+
+scenario_close_interrupted_uso_incorreto() {
+  _sd="$TMPDIR_TEST/state"
+  _init_state "$_sd"
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "sem --cause" "obtido $_CAPTURED_EXIT"; return 1; }
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause qualquer
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "--cause invalido" "obtido $_CAPTURED_EXIT"; return 1; }
+  capture "$SCRIPT" close-interrupted --state-dir "$TMPDIR_TEST/nao-existe" --cause operator-stop
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "state ausente" "obtido $_CAPTURED_EXIT"; return 1; }
+}
+
 scenario_current_id_retorna_init_sem_onda() {
   _sd="$TMPDIR_TEST/state"
   _init_state "$_sd"
@@ -2816,6 +2953,32 @@ scenario_sqlite_wakeup_check_aguardando_humano_silencia() {
   capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-11-30T10:00:00Z
   [ "$_CAPTURED_STDOUT" = "ok (status=aguardando_humano)" ] \
     || { _fail "aguardando_humano" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+}
+
+scenario_sqlite_close_interrupted_e_stalled() {
+  _sd="$TMPDIR_TEST/sqlite-interrupted"
+  _seed_sqlite_backend "$_sd" || return 1
+  capture "$SCRIPT" start --state-dir "$_sd"
+  printf '2026-12-04T10:00:00Z\n' > "$_sd/tool-call-ticks.log"
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-12-04T11:00:00Z
+  [ "$_CAPTURED_STDOUT" = "stalled (wave-open last-activity=2026-12-04T10:00:00Z idle-seconds=3600)" ] \
+    || { _fail "stalled" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "closed-interrupted (phase=execute-task cause=session-lost)" ] \
+    || { _fail "stdout" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  _row=$(sqlite3 "$_sd/state.db" "SELECT termination_reason || '|' || (finished_at IS NOT NULL) FROM wave WHERE seq=1;")
+  [ "$_row" = "threshold_proxy_atingido|1" ] || { _fail "onda" "obtido '$_row'"; return 1; }
+  _ex=$(sqlite3 "$_sd/state.db" "SELECT current_stage || '|' || status FROM execution;")
+  [ "$_ex" = "execute-task|em_andamento" ] || { _fail "execution" "obtido '$_ex'"; return 1; }
+  capture "$RW" get --state-dir "$_sd" --field '.next_instruction'
+  assert_stdout_contains "Continuar etapa execute-task" || return 1
+  capture "$SCRIPT" close-interrupted --state-dir "$_sd" --cause session-lost
+  [ "$_CAPTURED_STDOUT" = "noop (closed)" ] || { _fail "2a chamada" "obtido '$_CAPTURED_STDOUT'"; return 1; }
+  # onda fechada sem agendamento: o wakeup-check nao acusa nada
+  capture "$SCRIPT" wakeup-check --state-dir "$_sd" --now 2026-12-05T11:00:00Z
+  [ "$_CAPTURED_STDOUT" = "unknown (no-schedule-recorded)" ] \
+    || { _fail "apos fechar" "obtido '$_CAPTURED_STDOUT'"; return 1; }
 }
 
 fi # sqlite3 disponivel
