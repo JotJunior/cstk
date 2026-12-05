@@ -5,6 +5,37 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.25.1] - 2026-12-05
+
+A página de feature do painel mostrava "Base degradada — caminho do projeto
+não configurado" para projetos rodados em worktree de `cstk session` assim
+que a sessão era encerrada: o caminho gravado apontava para a worktree
+removida, e o painel não tentava outro.
+
+### Fixed
+
+- **Caminho do projeto no painel** (`panel/apps/server/src/lib/project-root.ts`):
+  - o painel usava só o `target_project_path` da execução mais recente do
+    projeto; agora tenta primeiro a execução da própria feature e depois as
+    demais, da mais recente à mais antiga, e usa o primeiro caminho válido
+    (teto de 50 caminhos por consulta);
+  - worktree removida pelo `cstk session end`: com o nome da sessão gravado
+    na execução, `<pasta>/<repo>-<sessão>` vira `<pasta>/<repo>`, desde que
+    essa pasta tenha `.git` como diretório e não esteja numa zona proibida;
+  - a página de uma feature deixou de ler os docs da worktree de outra
+    feature, que era a execução mais recente do projeto.
+- **Detalhe de execução e watcher de ingestão** usam a mesma resolução:
+  `routes/executions.ts` passa a feature, e `listExecutionsForWatcher` /
+  `listKnownProjectRoots` passam a levar a sessão, para o watcher achar o
+  estado copiado para o checkout principal.
+
+### Tests
+
+- 10 casos novos em `panel/apps/server/test/lib/project-root.test.ts`:
+  worktrees todas removidas, caminho mais recente inválido, worktree viva da
+  própria feature contra a de outra, e as recusas (sessão inválida, `.git`
+  arquivo, zona proibida).
+
 ## [10.25.0] - 2026-12-05
 
 A skill `owasp-security` era um checklist sem regra de relato: qualquer
@@ -9553,6 +9584,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.25.1]: https://github.com/JotJunior/cstk/releases/tag/v10.25.1
 [10.25.0]: https://github.com/JotJunior/cstk/releases/tag/v10.25.0
 [10.24.1]: https://github.com/JotJunior/cstk/releases/tag/v10.24.1
 [10.24.0]: https://github.com/JotJunior/cstk/releases/tag/v10.24.0
