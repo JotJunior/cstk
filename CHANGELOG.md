@@ -5,6 +5,46 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.25.0] - 2026-12-05
+
+A skill `owasp-security` era um checklist sem regra de relato: qualquer
+desvio podia virar achado e não havia escala de severidade definida, embora
+o gate dos orquestradores bloqueie em `critical`/`high`. Agora todo achado
+tem veredito, e só o confirmado recebe severidade.
+
+### Added
+
+- **Seção `## Reporting findings: verdict and severity` na `owasp-security`**
+  (`plugins/cstk/skills/owasp-security/SKILL.md`):
+  - todo achado nomeia quem ataca, o que controla, o controle que falha,
+    quem é afetado e o efeito, com `path:line` ou a seção do documento;
+    prática recomendada ausente vira nota de reforço;
+  - vereditos `confirmed`, `needs_validation` (com o fato exato que falta,
+    sem severidade) e `rejected`;
+  - escala `critical` / `high` / `medium` / `low` / `informational`, só
+    para `confirmed`, com a pergunta que separa `high` de `medium`;
+  - formato de relato `F<N>`, notas de reforço e cobertura em separado, e
+    8 erros comuns de relato.
+- **Atribuição à skill `security-audit` da Cloudflare (MIT)** nos dois
+  `THIRD-PARTY-NOTICES`, com o texto da licença copiado literalmente: as
+  regras acima são adaptadas dela.
+
+### Changed
+
+- **Revisão de `plan.md`/`spec.md`:** o documento é a fonte. Uma falha que o
+  próprio desenho estabelece é `confirmed` e recebe severidade, então o gate
+  da etapa `plan` continua podendo bloquear; `needs_validation` fica para o
+  fato que o documento não diz e que mudaria o resultado.
+- **Nota de escopo da skill:** deixou de dizer que achados são ponto de
+  partida e não veredito; agora aponta para as regras de relato.
+
+### Tests
+
+- `tests/test_owasp-security-verdicts.sh` (novo, 3 cenários, registrado em
+  `_is_internal_test`): vereditos, os 5 níveis da escala, a atribuição nos
+  dois notices e que as referências de fase `root/plan.md` e
+  `feature/plan.md` ainda bloqueiam em `critical`/`high`.
+
 ## [10.24.1] - 2026-12-05
 
 O dedup do `cstk hooks install` desligava a captura de consumo avulso: com
@@ -9513,6 +9553,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.25.0]: https://github.com/JotJunior/cstk/releases/tag/v10.25.0
 [10.24.1]: https://github.com/JotJunior/cstk/releases/tag/v10.24.1
 [10.24.0]: https://github.com/JotJunior/cstk/releases/tag/v10.24.0
 [10.23.0]: https://github.com/JotJunior/cstk/releases/tag/v10.23.0
