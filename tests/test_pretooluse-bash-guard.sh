@@ -15,6 +15,7 @@ TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
 . "$TESTS_ROOT/lib/harness.sh"
 . "$TESTS_ROOT/lib/latency.sh"
+. "$TESTS_ROOT/lib/gitleaks-stub.sh"
 
 SCRIPT="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/hooks/pretooluse-bash-guard.sh"
 HELPER="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/_hook-active-exec.sh"
@@ -831,6 +832,150 @@ scenario_repo_trust_ausente_mecanismo_falhou() {
     sh -c 'printf "%s" "$1" | "$2"' _ "$_json" "$_isolated/pretooluse-bash-guard.sh"
   assert_stdout_contains "MECANISMO_FALHOU" || return 1
   assert_stdout_contains "repo-trust-scan.sh ausente" || return 1
+}
+
+# ==== commit-secrets-scan.sh (issue #257) ====
+#
+# `git commit` aprovado pelo bash-guard so roda se o gitleaks nao acusar
+# segredo no que o commit levaria. gitleaks trocado por stub via
+# $CSTK_GITLEAKS_BIN (marcador STUB_SECRET = achado da regra `stub-secret`).
+
+# _secrets_project -> projeto git com execucao feature-00c ativa em $_sp e
+# stub do gitleaks em $_sgl.
+_secrets_project() {
+  _sp="$TMPDIR_TEST/proj-secrets"
+  mkdir -p "$_sp"
+  git -C "$_sp" init -q
+  git -C "$_sp" config user.email t@example.invalid
+  git -C "$_sp" config user.name t
+  git -C "$_sp" config commit.gpgsign false
+  printf 'base\n' > "$_sp/base.txt"
+  git -C "$_sp" add base.txt
+  git -C "$_sp" commit -q -m init 2>/dev/null
+  _active_feature "$_sp" "enforced-guards" "em_andamento"
+  _sgl=$(make_gitleaks_stub "$TMPDIR_TEST/gl-hook")
+}
+
+# _run_hook_gl BIN CMD -> roda o hook em $_sp com o gitleaks apontado por BIN.
+_run_hook_gl() {
+  _rhg_json=$(jq -nc --arg cwd "$_sp" --arg cmd "$2" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$cmd}}')
+  capture env CSTK_GITLEAKS_BIN="$1" sh -c 'printf "%s" "$1" | "$2"' _ "$_rhg_json" "$SCRIPT"
+}
+
+scenario_commit_secrets_segredo_no_stage_bloqueia_git_commit() {
+  _secrets_project
+  printf 'token = STUB_SECRET\n' > "$_sp/s.txt"
+  git -C "$_sp" add s.txt
+  _run_hook_gl "$_sgl" 'git commit -m "feat: x"'
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "REGRA_VIOLADA" || return 1
+  assert_stdout_contains "s.txt: regra stub-secret" || return 1
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "blocked-by-rule|commit-secrets" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+scenario_commit_secrets_commit_limpo_passa() {
+  _secrets_project
+  printf 'ok\n' > "$_sp/c.txt"
+  git -C "$_sp" add c.txt
+  _run_hook_gl "$_sgl" 'git commit -m "feat: x"'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "limpo" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + (.category // "null")')" = "allowed|null" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+scenario_commit_secrets_add_e_commit_na_mesma_chamada_negado() {
+  _secrets_project
+  _run_hook_gl "$_sgl" 'git add s.txt && git commit -m x'
+  assert_stdout_contains "REGRA_VIOLADA" || return 1
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "blocked-by-rule|commit-stage-inline" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+# Sem gitleaks o commit passa, mas a trilha diz que ninguem varreu.
+scenario_commit_secrets_sem_gitleaks_passa_e_registra_skipped() {
+  _secrets_project
+  printf 'token = STUB_SECRET\n' > "$_sp/s.txt"
+  git -C "$_sp" add s.txt
+  _run_hook_gl "$TMPDIR_TEST/nao-existe" 'git commit -m x'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "sem gitleaks" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "allowed|commit-secrets-skipped" ] \
+    || { _fail "log" "$_line"; return 1; }
+  case "$_line" in
+    *'gitleaks ausente'*) : ;;
+    *) _fail "reason" "esperado motivo no reason; $_line"; return 1 ;;
+  esac
+}
+
+scenario_commit_secrets_allowlist_libera_e_registra() {
+  _secrets_project
+  printf 'token = STUB_SECRET\n' > "$_sp/s.txt"
+  git -C "$_sp" add s.txt
+  printf 'stub-secret s.txt\n' > "$_sp/.claude/commit-secrets-allow"
+  _run_hook_gl "$_sgl" 'git commit -m x'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "allowlist" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "allowed|commit-secrets-allowlisted" ] \
+    || { _fail "log" "$_line"; return 1; }
+  case "$_line" in
+    *'stub-secret s.txt'*) : ;;
+    *) _fail "reason" "esperado regra+caminho no reason; $_line"; return 1 ;;
+  esac
+}
+
+scenario_commit_secrets_falha_do_gitleaks_nega_com_motivo() {
+  _secrets_project
+  printf 'ok\n' > "$_sp/c.txt"
+  git -C "$_sp" add c.txt
+  printf 'deadline' > "$TMPDIR_TEST/gl-hook/mode"
+  _run_hook_gl "$_sgl" 'git commit -m x'
+  assert_stdout_contains "MECANISMO_FALHOU" || return 1
+  assert_stdout_contains "commite em partes menores" || return 1
+  _line=$(_enforcement_log "$_sp" | tail -n 1)
+  [ "$(printf '%s' "$_line" | jq -r '.outcome + "|" + .category')" = "blocked-mechanism-failure|mechanism-error" ] \
+    || { _fail "log" "$_line"; return 1; }
+}
+
+# Fora de execucao 00c: zero interferencia (FR-006), mesmo com segredo no stage.
+scenario_commit_secrets_fora_de_execucao_ativa_nao_varre() {
+  _secrets_project
+  rm -rf "$_sp/.claude"
+  printf 'token = STUB_SECRET\n' > "$_sp/s.txt"
+  git -C "$_sp" add s.txt
+  _run_hook_gl "$_sgl" 'git commit -m x'
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "fora de escopo" "exit=$_CAPTURED_EXIT out=$_CAPTURED_STDOUT"; return 1; }
+  [ ! -f "$TMPDIR_TEST/gl-hook/argv.log" ] || { _fail "stub" "gitleaks nao deveria rodar fora de execucao 00c"; return 1; }
+}
+
+scenario_commit_secrets_ausente_mecanismo_falhou() {
+  _isolated="$TMPDIR_TEST/isolated-css/hooks"
+  mkdir -p "$_isolated"
+  cp "$SCRIPT" "$_isolated/pretooluse-bash-guard.sh"
+  chmod +x "$_isolated/pretooluse-bash-guard.sh"
+  _sib="$TMPDIR_TEST/isolated-css/scripts"
+  _copy_resolve_root_bootstrap "$_sib"
+  for _dep in bash-guard.sh secrets-filter.sh repo-trust-scan.sh; do
+    cp "$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/$_dep" "$_sib/$_dep"
+    chmod +x "$_sib/$_dep"
+  done
+  _fake_home="$TMPDIR_TEST/fake-home-css"
+  mkdir -p "$_fake_home"
+  _proj="$TMPDIR_TEST/project-css"
+  _active_feature "$_proj" "enforced-guards" "em_andamento"
+  _json='{"cwd":"'"$_proj"'","tool_name":"Bash","tool_input":{"command":"ls"}}'
+  capture env HOME="$_fake_home" CLAUDE_PLUGIN_ROOT="" \
+    sh -c 'printf "%s" "$1" | "$2"' _ "$_json" "$_isolated/pretooluse-bash-guard.sh"
+  assert_stdout_contains "MECANISMO_FALHOU" || return 1
+  assert_stdout_contains "commit-secrets-scan.sh ausente" || return 1
 }
 
 run_all_scenarios

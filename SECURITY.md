@@ -79,6 +79,22 @@ config that executes an encoded payload, or code hidden after 150+ blanks
 on one line. A reviewed finding is released per signal and path in
 `.claude/repo-trust-allow`, which is ignored when tracked by git.
 
+Before a `git commit`, the hook runs `commit-secrets-scan.sh check`, which
+uses [gitleaks](https://github.com/gitleaks/gitleaks) when it is installed
+and blocks when it reports a secret in what the commit would take: the
+staged content plus unstaged changes to tracked files. `git add` in the same
+call as `git commit` is denied, because the hook runs before the command and
+only sees what is already staged. The atomic-commit path stages and commits
+in one call, so `commit-mode.sh stage-derived` runs the same scan on the
+index right after staging and exits `4` on a finding. The project's
+`.gitleaks.toml` and `.gitleaksignore` count as they are at `HEAD`: a
+modified or new one is itself a finding (`policy-change`), and inline
+`gitleaks:allow` comments are ignored, so a commit cannot carry its own
+release. A reviewed false positive is released per rule and path in
+`.claude/commit-secrets-allow`, which is ignored when tracked by git.
+Without gitleaks nothing is scanned, and the log line says so (category
+`commit-secrets-skipped`).
+
 ## Release & supply-chain integrity
 
 - **Checksum, fail-closed.** `cstk serve` refuses to install a downloaded

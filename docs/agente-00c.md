@@ -407,6 +407,33 @@ depend on the orchestrator remembering):
    `allowed` with category `repo-trust-allowlisted`. `repo-trust-scan.sh
    scan --root <project>` lists every finding, including the medium ones
    that never block (`install-script`, `loader-network`).
+   **Secrets in a commit** (issue #257): before a `git commit`, the hook
+   runs `commit-secrets-scan.sh check`, which uses
+   [gitleaks](https://github.com/gitleaks/gitleaks) when it is installed. It
+   scans the staged content plus unstaged changes to tracked files (a
+   superset on purpose: it covers `git commit -a` and `git commit <path>`)
+   and blocks with category `commit-secrets` on a finding. `git add` in the
+   same call as `git commit` is denied (`commit-stage-inline`): the hook runs
+   before the command and only sees what is already staged, so stage in one
+   call and commit in the next. The atomic-commit block stages and commits
+   in one call, so `commit-mode.sh stage-derived` runs the same scan on the
+   index right after staging and exits `4` on a finding (the commit is
+   skipped, the files stay staged). The project's `.gitleaks.toml` and
+   `.gitleaksignore` count as they are at `HEAD`; a modified or new one is a
+   finding of its own (`commit-secrets-policy-change`), and inline
+   `gitleaks:allow` comments are ignored. A reviewed false positive is
+   released per rule and path in `.claude/commit-secrets-allow`
+   (`<rule|*> <path-glob>` per line, `policy-change` for the policy files),
+   ignored when tracked by git and logged as `commit-secrets-allowlisted`.
+   `stage-derived` leaves `.claude/commit-secrets-allow` and
+   `.claude/repo-trust-allow` out of the stage, so a release you write
+   mid-run is not committed and then ignored.
+   Without gitleaks the commit goes through and the log line carries
+   category `commit-secrets-skipped`. A scan that fails or passes its time
+   limit (2 seconds per run inside the hook) blocks as `MECANISMO_FALHOU`.
+   Not covered: commits created by `git merge`, `git cherry-pick`,
+   `git revert` and `git rebase`, and commits in a repository other than
+   the project root.
 2. **`cstk serve` fail-closed by default**: absence of the package's `.sha256`
    blocks (`unverifiable-blocked`); explicit and audited bypass via
    `--allow-unverified`/`CSTK_SERVE_ALLOW_UNVERIFIED=1`; a checksum mismatch

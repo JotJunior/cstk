@@ -28,6 +28,7 @@ TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
 
 . "$TESTS_ROOT/lib/harness.sh"
+. "$TESTS_ROOT/lib/gitleaks-stub.sh"
 
 SCRIPT="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/commit-mode.sh"
 SCRIPT_RW="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/state-rw.sh"
@@ -1542,6 +1543,125 @@ GHEOF
     || { _fail "titulo do operador nao foi repassado" "args: $(cat "$_stub/pr-create-args")"; return 1; }
   printf '%s' "$_fin_out" | grep -q '"status":"pr-opened"' \
     || { _fail "status esperado pr-opened" "stdout: $_fin_out"; return 1; }
+}
+
+# ==== issue #257: segredos no stage do stage-derived ====
+#
+# O hook PreToolUse roda antes do comando e nao ve o que o stage-derived
+# coloca no stage; a varredura do caminho atomic-commit mora no proprio
+# subcomando. gitleaks trocado por stub ($CSTK_GITLEAKS_BIN): o marcador
+# STUB_SECRET numa linha adicionada vira achado da regra `stub-secret`.
+
+# _secrets_repo NOME -> repo em $_gdir (branch de feature), state-dir em $_sd
+# e stub em $_gl.
+_secrets_repo() {
+  _gdir="$TMPDIR_TEST/repo-$1"
+  _sd="$TMPDIR_TEST/sd-$1"
+  _init_git_repo "$_gdir" "feat/$1"
+  mkdir -p "$_sd"
+  _gl=$(make_gitleaks_stub "$TMPDIR_TEST/gl-$1")
+}
+
+scenario_issue257_stagederived_segredo_no_stage_exit_4() {
+  _secrets_repo leak
+  printf 'token = STUB_SECRET\n' >> "$_gdir/README.md"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 4 ] || { _fail "exit" "esperado 4, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  assert_stderr_contains "segredo no stage — commit recusado: regra stub-secret em README.md" || return 1
+  assert_stderr_contains ".claude/commit-secrets-allow" || return 1
+  # O stage fica como esta: quem corrige ve o que seria commitado.
+  case "$(git -C "$_gdir" diff --cached --name-only)" in
+    *README.md*) : ;;
+    *) _fail "stage" "README.md deveria continuar staged"; return 1 ;;
+  esac
+}
+
+scenario_issue257_stagederived_limpo_com_gitleaks_exit_0() {
+  _secrets_repo clean
+  printf 'linha comum\n' >> "$_gdir/README.md"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  case "$_CAPTURED_STDERR" in
+    *segredo*|*gitleaks*) _fail "stderr" "nao deveria citar segredo/gitleaks: $_CAPTURED_STDERR"; return 1 ;;
+  esac
+  # Varreu so o stage (o scan do stage-derived nao olha o working tree).
+  case "$(cat "$TMPDIR_TEST/gl-clean/argv.log")" in
+    *'--staged'*) : ;;
+    *) _fail "argv" "esperado --staged"; return 1 ;;
+  esac
+  [ "$(wc -l < "$TMPDIR_TEST/gl-clean/argv.log" | tr -d ' ')" = 1 ] \
+    || { _fail "argv" "esperada 1 execucao do gitleaks"; return 1; }
+}
+
+scenario_issue257_stagederived_sem_gitleaks_avisa_e_segue() {
+  _secrets_repo nogl
+  printf 'token = STUB_SECRET\n' >> "$_gdir/README.md"
+
+  capture env CSTK_GITLEAKS_BIN="$TMPDIR_TEST/nao-existe" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  assert_stderr_contains "aviso - gitleaks ausente" || return 1
+}
+
+# O operador cria o bypass NO MEIO da onda (depois do snapshot): o arquivo e
+# untracked novo e entraria no stage. Versionado ele e ignorado pela
+# varredura, entao o stage-derived o deixa de fora.
+scenario_issue257_stagederived_allowlist_do_operador_libera_com_aviso() {
+  _secrets_repo allow
+  capture "$SCRIPT" snapshot --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  printf 'token = STUB_SECRET\n' >> "$_gdir/README.md"
+  mkdir -p "$_gdir/.claude"
+  printf 'stub-secret README.md\n' > "$_gdir/.claude/commit-secrets-allow"
+  printf 'fake-font a.woff2\n' > "$_gdir/.claude/repo-trust-allow"
+  printf 'nota\n' > "$_gdir/.claude/nota.txt"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  assert_stderr_contains "achado liberado por .claude/commit-secrets-allow: stub-secret em README.md" || return 1
+  assert_stderr_contains "deixado fora do stage" || return 1
+  _staged=$(git -C "$_gdir" diff --cached --name-only)
+  case "$_staged" in
+    *-allow*) _fail "stage" "arquivo de bypass nao deveria estar staged: $_staged"; return 1 ;;
+  esac
+  case "$_staged" in
+    *.claude/nota.txt*) : ;;
+    *) _fail "stage" "os demais arquivos de .claude seguem entrando: $_staged"; return 1 ;;
+  esac
+}
+
+scenario_issue257_stagederived_so_bypass_na_allowlist_exit_3() {
+  _secrets_repo onlyallow
+  capture "$SCRIPT" snapshot --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  mkdir -p "$_gdir/.claude"
+  printf 'stub-secret README.md\n' > "$_gdir/.claude/commit-secrets-allow"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 3 ] || { _fail "exit" "esperado 3 (nada a commitar), obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+}
+
+scenario_issue257_stagederived_varredura_com_erro_exit_1() {
+  _secrets_repo err
+  printf 'linha comum\n' >> "$_gdir/README.md"
+  printf 'error' > "$TMPDIR_TEST/gl-err/mode"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$SCRIPT" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  assert_stderr_contains "varredura de segredos falhou (exit 3) — commit recusado" || return 1
+}
+
+# Instalacao pela metade (commit-mode.sh sem o script irmao): fail-closed.
+scenario_issue257_stagederived_script_irmao_ausente_exit_1() {
+  _secrets_repo nosib
+  printf 'linha comum\n' >> "$_gdir/README.md"
+  _iso="$TMPDIR_TEST/iso-scripts"
+  mkdir -p "$_iso"
+  cp "$SCRIPT" "$_iso/commit-mode.sh"
+  chmod +x "$_iso/commit-mode.sh"
+
+  capture env CSTK_GITLEAKS_BIN="$_gl" "$_iso/commit-mode.sh" stage-derived --state-dir "$_sd" --projeto-alvo-path "$_gdir"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT stderr='$_CAPTURED_STDERR'"; return 1; }
+  assert_stderr_contains "commit-secrets-scan.sh ausente" || return 1
 }
 
 run_all_scenarios

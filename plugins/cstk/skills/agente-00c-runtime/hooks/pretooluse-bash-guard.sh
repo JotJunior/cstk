@@ -49,6 +49,13 @@
 # REGRA_VIOLADA (categoria `repo-trust-<sinal>`) diante de sinal high de
 # repositorio adulterado. Gatilho e regras vivem no script, nao aqui.
 #
+# Segredos no commit (issue #257): passou pelo repo-trust-scan.sh, o comando
+# segue para `commit-secrets-scan.sh check`, que so age diante de
+# `git commit` e nega com REGRA_VIOLADA (categorias `commit-secrets`,
+# `commit-secrets-policy-change`, `commit-stage-inline`) quando o gitleaks
+# acusa segredo no que o commit levaria. Sem gitleaks instalado o commit
+# passa, e a linha do log sai com categoria `commit-secrets-skipped`.
+#
 # Resolucao de bash-guard.sh/secrets-filter.sh (gap nao coberto pelos
 # artefatos de /plan — resolvido aqui, task 2.1): o hook e provisionado
 # standalone em <projeto>/.claude/hooks/ (data-model.md GuardHookRegistration),
@@ -610,13 +617,67 @@ case "$_pbg_bg_exit" in
     case "$_pbg_rts_exit" in
       0)
         # Achado liberado pelo allowlist do operador: allowed, mas auditavel.
+        _pbg_ok_reason=""
+        _pbg_ok_category=""
         _pbg_rts_allowed=$(printf '%s\n' "$_pbg_rts_out" | awk -F '\t' '$1 == "allowed" { printf "%s%s %s", sep, $2, $3; sep = "; " }')
         if [ -n "$_pbg_rts_allowed" ]; then
-          _pbg_write_log "allowed" "$_PBG_CMD" "$(_pbg_scrub_text "repo-trust allowlist: $_pbg_rts_allowed")" "repo-trust-allowlisted"
-        else
-          _pbg_write_log "allowed" "$_PBG_CMD" "" ""
+          _pbg_ok_reason="repo-trust allowlist: $_pbg_rts_allowed"
+          _pbg_ok_category="repo-trust-allowlisted"
         fi
-        exit 0
+
+        # 5.ter commit-secrets-scan.sh (issue #257): `git commit` so roda se
+        # o gitleaks nao acusar segredo no que o commit levaria. Gatilho e
+        # regras vivem no proprio script.
+        if ! _pbg_css=$(_pbg_resolve_dep "scripts/commit-secrets-scan.sh"); then
+          _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "commit-secrets-scan.sh ausente ou nao executavel" "mechanism-error"
+          _pbg_emit_deny "MECANISMO_FALHOU" "commit-secrets-scan.sh ausente ou nao executavel"
+        fi
+        if ! _pbg_css_err=$(mktemp 2>/dev/null); then
+          _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "mktemp indisponivel para capturar diagnostico" "mechanism-error"
+          _pbg_emit_deny "MECANISMO_FALHOU" "mktemp indisponivel para capturar diagnostico do commit-secrets-scan.sh"
+        fi
+        if _pbg_css_out=$("$_pbg_css" check --command "$_pbg_guard_cmd" --root "$_PBG_SCOPE" 2>"$_pbg_css_err"); then
+          _pbg_css_exit=0
+        else
+          _pbg_css_exit=$?
+        fi
+        _pbg_css_msg=$(cat "$_pbg_css_err" 2>/dev/null) || _pbg_css_msg=""
+        rm -f "$_pbg_css_err" 2>/dev/null || :
+        case "$_pbg_css_exit" in
+          0)
+            _pbg_css_allowed=$(printf '%s\n' "$_pbg_css_out" | awk -F '\t' '$1 == "allowed" { printf "%s%s %s", sep, $2, $3; sep = "; " }')
+            _pbg_css_skipped=$(printf '%s\n' "$_pbg_css_out" | awk -F '\t' '$1 == "skipped" { printf "%s%s", sep, $4; sep = "; " }')
+            if [ -n "$_pbg_css_allowed" ]; then
+              _pbg_ok_reason="${_pbg_ok_reason:+$_pbg_ok_reason; }commit-secrets allowlist: $_pbg_css_allowed"
+              _pbg_ok_category="commit-secrets-allowlisted"
+            elif [ -n "$_pbg_css_skipped" ]; then
+              _pbg_ok_reason="${_pbg_ok_reason:+$_pbg_ok_reason; }commit-secrets: $_pbg_css_skipped"
+              _pbg_ok_category="commit-secrets-skipped"
+            fi
+            if [ -n "$_pbg_ok_reason" ]; then
+              _pbg_write_log "allowed" "$_PBG_CMD" "$(_pbg_scrub_text "$_pbg_ok_reason")" "$_pbg_ok_category"
+            else
+              _pbg_write_log "allowed" "$_PBG_CMD" "" ""
+            fi
+            exit 0
+            ;;
+          1)
+            _pbg_category=$(_pbg_category_from_stderr "$_pbg_css_msg")
+            _pbg_css_msg=$(_pbg_scrub_text "$_pbg_css_msg")
+            _pbg_write_log "blocked-by-rule" "$_PBG_CMD" "$_pbg_css_msg" "$_pbg_category"
+            _pbg_emit_deny "REGRA_VIOLADA" "$_pbg_css_msg"
+            ;;
+          *)
+            # A linha "falha do mecanismo" do stderr diz o que falhou
+            # (gitleaks acima do tempo, jq ausente...): sem ela o
+            # orquestrador nao tem como agir. Sem essa linha, vale a 1a.
+            _pbg_css_line=$(printf '%s\n' "$_pbg_css_msg" | sed -n '/falha do mecanismo/{p;q;}')
+            [ -n "$_pbg_css_line" ] || _pbg_css_line=$(printf '%s\n' "$_pbg_css_msg" | sed -n '1p')
+            _pbg_css_msg=$(_pbg_scrub_text "$(printf '%s' "$_pbg_css_line" | cut -c1-300)")
+            _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "commit-secrets-scan.sh retornou exit $_pbg_css_exit: $_pbg_css_msg" "mechanism-error"
+            _pbg_emit_deny "MECANISMO_FALHOU" "commit-secrets-scan.sh retornou exit $_pbg_css_exit: $_pbg_css_msg"
+            ;;
+        esac
         ;;
       1)
         _pbg_category=$(_pbg_category_from_stderr "$_pbg_rts_msg")

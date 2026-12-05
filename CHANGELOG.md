@@ -5,6 +5,87 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.23.0] - 2026-12-04
+
+Em execução 00c nada conferia se o commit do orquestrador levava um segredo
+junto. Item 3 da issue #257. A issue segue aberta pelo item de dependências
+no `execute-task`/`review-task`.
+
+### Added
+
+- **`commit-secrets-scan.sh` (`agente-00c-runtime/scripts/`).** Roda o
+  gitleaks sobre o que o commit levaria. `scan --root DIR` varre o stage;
+  `check --command CMD --root DIR` só age diante de `git commit` e varre o
+  stage mais as mudanças não staged de arquivos rastreados, o que cobre
+  `git commit -a` e `git commit <caminho>` sem interpretar as flags. Saída
+  em TSV (`blocked`/`allowed`/`skipped`); exit `0` limpo, `1` achado, `2`
+  uso, `3` falha do mecanismo. Sem gitleaks instalado nada é varrido e a
+  saída traz uma linha `skipped`.
+- **Hook `pretooluse-bash-guard.sh` chama a varredura.** Depois do
+  `bash-guard.sh` e do `repo-trust-scan.sh`, um `git commit` com achado é
+  negado com `REGRA_VIOLADA` e categoria `commit-secrets`. Só durante
+  execução 00c ativa. Script ausente, gitleaks com erro ou acima do tempo =
+  `MECANISMO_FALHOU`. Dentro do hook o gitleaks tem 2s por execução, porque
+  o hook tem 5s do harness e hook que estoura esse prazo não bloqueia.
+  Commit sem gitleaks instalado passa e fica no `enforcement-log.jsonl` com
+  categoria `commit-secrets-skipped`.
+- **Varredura dentro do `commit-mode.sh stage-derived`.** O bloco de
+  atomic-commit dos orquestradores faz stage e commit na mesma chamada, e o
+  hook roda antes do comando: não enxerga esse stage. O `stage-derived`
+  passa a varrer o índice logo depois do stage e sai com exit `4` quando há
+  achado (arquivos continuam staged, nada é commitado). Falha da varredura =
+  exit `1`. O bloco já tratava qualquer exit diferente de `0` e `3` como
+  commit pulado; a prosa dos orquestradores não mudou.
+- **Liberação auditada em `.claude/commit-secrets-allow`.** Uma linha
+  `<regra|*> <glob>` por achado revisado (regra = id da regra do gitleaks ou
+  `policy-change`). Ignorado quando versionado no git. A liberação fica no
+  log como `allowed` com categoria `commit-secrets-allowlisted`.
+- **`.github/dependabot.yml`.** Atualização das actions fixadas por SHA na
+  10.22.0: um PR semanal agrupado para `github-actions`, com cooldown de 7
+  dias para versão nova.
+
+### Changed
+
+- **`git add` e `git commit` na mesma chamada são negados em execução 00c**
+  (categoria `commit-stage-inline`), quando o gitleaks está instalado. O
+  hook só enxerga o que já está no stage; a mensagem manda separar em duas
+  chamadas. Só conta o `git add`/`git stage` que vem antes do commit.
+- **O commit não traz a própria liberação.** `.gitleaks.toml` e
+  `.gitleaksignore` valem como estão no `HEAD`: alterados, novos ou
+  removidos no working tree viram o achado `policy-change` (categoria
+  `commit-secrets-policy-change`). O comentário `gitleaks:allow` na linha é
+  ignorado.
+
+### Fixed
+
+- **`stage-derived` commitava o arquivo de bypass do operador.** Um
+  `.claude/repo-trust-allow` criado no meio da execução entrava no stage
+  como arquivo novo, e versionado ele deixa de valer (regra da 10.22.0).
+  `.claude/repo-trust-allow` e `.claude/commit-secrets-allow` agora ficam
+  fora do stage, com aviso no stderr.
+
+### Notes
+
+- Fora do alcance da varredura: commit criado por `git merge`,
+  `git cherry-pick`, `git revert` e `git rebase`; commit em repositório
+  diferente da raiz do projeto; stage feito por script na mesma chamada do
+  commit, fora do `stage-derived`.
+- Projeto com hook clássico em `.claude/hooks/` precisa atualizar hook e
+  catálogo juntos (`cstk hooks install` + `cstk update`): hook novo sem
+  `commit-secrets-scan.sh` responde `MECANISMO_FALHOU` para todo comando.
+
+### Tests
+
+- `tests/test_commit-secrets-scan.sh` (39 cenários: gatilho, stage e não
+  staged, allowlist, `policy-change`, `gitleaks:allow` ignorado, tempo
+  esgotado, falhas do mecanismo; um deles com o gitleaks real quando
+  instalado). Stub determinístico em `tests/lib/gitleaks-stub.sh`.
+- 7 cenários novos em `tests/test_commit-mode.sh` (exit `4`, sem gitleaks,
+  allowlist, bypass fora do stage, falha da varredura) e 8 em
+  `tests/test_pretooluse-bash-guard.sh` (bloqueio, `git add` na mesma
+  chamada, `skipped` e allowlist no log, falha do gitleaks, script ausente,
+  zero interferência fora de execução).
+
 ## [10.22.0] - 2026-12-04
 
 Durante uma execução 00c, o orquestrador roda `pytest`, `npm test` ou `make`
@@ -9331,6 +9412,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.23.0]: https://github.com/JotJunior/cstk/releases/tag/v10.23.0
 [10.22.0]: https://github.com/JotJunior/cstk/releases/tag/v10.22.0
 [10.21.1]: https://github.com/JotJunior/cstk/releases/tag/v10.21.1
 [10.21.0]: https://github.com/JotJunior/cstk/releases/tag/v10.21.0

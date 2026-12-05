@@ -38,6 +38,8 @@
 #   2  erro de uso (flag faltando ou valor invalido)
 #   3  recusa de guard (branch default ou modo desabilitado — nao-fatal);
 #      stage-derived: allowlist vazia, nada staged (FR-016, nao-fatal)
+#   4  stage-derived: o gitleaks acusou segredo no stage — NAO commitar
+#      (issue #257)
 #
 # POSIX sh puro. Zero deps obrigatorias.
 # Deps opcionais: jq (state read/write), git (branch/commit), gh (PR).
@@ -48,6 +50,14 @@
 # codigo. `stage-derived` so inclui untracked se `snapshot` rodou antes na
 # mesma onda (baseline ausente => untracked ficam FORA, fail-closed —
 # nunca fallback para staging amplo).
+#
+# Segredos (issue #257): depois do stage, `stage-derived` roda
+# `commit-secrets-scan.sh scan` sobre o indice. O hook PreToolUse roda ANTES
+# do comando e nao enxerga o que este subcomando ainda vai colocar no stage;
+# por isso a varredura do caminho atomic-commit mora aqui. Achado => exit 4
+# (os arquivos ficam no stage para correcao; o commit nao pode sair).
+# Varredura que nao rodou por falha propria => exit 1 (fail-closed).
+# gitleaks ausente => aviso em stderr + DIAG, exit 0.
 
 set -eu
 
@@ -712,13 +722,69 @@ _cm_cmd_snapshot() {
   return 0
 }
 
+# _cm_scan_staged_secrets PAP -> varre o indice de PAP com
+# commit-secrets-scan.sh (issue #257). Retorna 0 (sem achado, achado liberado
+# pelo allowlist do operador, ou gitleaks ausente — os dois ultimos com
+# aviso), 4 (segredo no stage) ou 1 (a varredura nao rodou: script irmao
+# ausente, gitleaks com erro, relatorio ilegivel).
+_cm_scan_staged_secrets() {
+  _ss_pap=$1
+  _ss_bin="$(_cm_selfdir 2>/dev/null)/commit-secrets-scan.sh"
+  if [ ! -f "$_ss_bin" ]; then
+    _cm_err "stage-derived: commit-secrets-scan.sh ausente em $(dirname "$_ss_bin") — commit recusado (instalacao incompleta do agente-00c-runtime)"
+    _cm_diag "error" "secrets-scan-missing" "commit-secrets-scan.sh ausente ao lado de commit-mode.sh" "atualize o catalogo (cstk update) para trazer o script"
+    return 1
+  fi
+  _ss_out="${TMPDIR:-/tmp}/cm-secrets-out.$$"
+  _ss_errf="${TMPDIR:-/tmp}/cm-secrets-err.$$"
+  _ss_rc=0
+  sh "$_ss_bin" scan --root "$_ss_pap" > "$_ss_out" 2> "$_ss_errf" || _ss_rc=$?
+  _ss_tab=$(printf '\t')
+  _ss_ret=0
+  case "$_ss_rc" in
+    0)
+      while IFS="$_ss_tab" read -r _ss_kind _ss_rule _ss_path _ss_detail; do
+        case "$_ss_kind" in
+          skipped)
+            _cm_err "stage-derived: aviso - $_ss_detail"
+            _cm_diag "warning" "secrets-scan-skipped" "$_ss_detail" "instale o gitleaks para varrer segredos antes do commit"
+            ;;
+          allowed)
+            _cm_err "stage-derived: aviso - achado liberado por .claude/commit-secrets-allow: $_ss_rule em $_ss_path ($_ss_detail)"
+            _cm_diag "warning" "secrets-scan-allowlisted" "$_ss_rule em $_ss_path liberado pelo allowlist do operador" "revise .claude/commit-secrets-allow se a liberacao nao for esperada"
+            ;;
+        esac
+      done < "$_ss_out"
+      ;;
+    1)
+      while IFS="$_ss_tab" read -r _ss_kind _ss_rule _ss_path _ss_detail; do
+        [ "$_ss_kind" = "blocked" ] || continue
+        _cm_err "stage-derived: segredo no stage — commit recusado: regra $_ss_rule em $_ss_path ($_ss_detail)"
+      done < "$_ss_out"
+      _cm_err "stage-derived: os arquivos continuam no stage; tire o segredo (ou libere o falso positivo em .claude/commit-secrets-allow, fora do git) e rode de novo"
+      _cm_diag "error" "secrets-staged" "o gitleaks acusou segredo no stage de $_ss_pap" "tire o segredo do arquivo ou libere o falso positivo em .claude/commit-secrets-allow"
+      _ss_ret=4
+      ;;
+    *)
+      _ss_msg=$(sed -n '1p' "$_ss_errf" 2>/dev/null | cut -c1-300) || _ss_msg=""
+      _cm_err "stage-derived: varredura de segredos falhou (exit $_ss_rc) — commit recusado: $_ss_msg"
+      _cm_diag "error" "secrets-scan-failed" "commit-secrets-scan.sh retornou exit $_ss_rc" "rode commit-secrets-scan.sh scan --root <projeto> para ver o erro"
+      _ss_ret=1
+      ;;
+  esac
+  rm -f "$_ss_out" "$_ss_errf" 2>/dev/null || :
+  return "$_ss_ret"
+}
+
 # ---------- subcomando: stage-derived ----------
 # stage-derived --state-dir DIR --projeto-alvo-path PATH [--scope-dir REL_DIR]...
 # Computa a CommitAllowlist (tracked_changed + untracked_new via baseline
 # de snapshot) e faz `git add -- <path>` por entrada — NUNCA `git add -A`,
 # `git add .`, `git add --all` (FR-014).
+# Depois do stage, varre o indice atras de segredos (_cm_scan_staged_secrets).
 # exit: 0 (>=1 path staged); 3 (allowlist vazia — nada a commitar, FR-016);
-#       1 (erro git); 2 (uso incorreto)
+#       4 (segredo no stage — nao commitar); 1 (erro git ou varredura de
+#       segredos que falhou); 2 (uso incorreto)
 _cm_cmd_stage_derived() {
   _sdir=""
   _pap=""
@@ -873,6 +939,16 @@ _cm_cmd_stage_derived() {
     cp "$_filtered" "$_allowlist" 2>/dev/null || :
   fi
 
+  # Arquivos de bypass do operador nunca entram no stage (issue #257):
+  # versionados, eles passam a ser IGNORADOS pelas varreduras
+  # (commit-secrets-scan.sh e repo-trust-scan.sh), e a liberacao que o
+  # operador acabou de escrever deixaria de valer no commit seguinte.
+  if grep -qxE '\.claude/(commit-secrets|repo-trust)-allow' "$_allowlist" 2>/dev/null; then
+    grep -vxE '\.claude/(commit-secrets|repo-trust)-allow' "$_allowlist" > "$_filtered" 2>/dev/null || :
+    cp "$_filtered" "$_allowlist" 2>/dev/null || :
+    _cm_err "stage-derived: aviso - arquivo de bypass do operador (.claude/commit-secrets-allow, .claude/repo-trust-allow) deixado fora do stage; ele so vale fora do git"
+  fi
+
   if [ ! -s "$_allowlist" ]; then
     _cm_cleanup_stage_derived
     _cm_out "stage-derived: allowlist vazia — nada a commitar (FR-016)"
@@ -894,6 +970,8 @@ _cm_cmd_stage_derived() {
   if [ "$_add_failed" = 1 ]; then
     return 1
   fi
+
+  _cm_scan_staged_secrets "$_pap" || return $?
 
   return 0
 }
