@@ -5,6 +5,52 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.26.0] - 2026-12-05
+
+Um achado `critical`/`high` do gate `owasp-security` bloqueava a etapa
+`plan` com a palavra de quem o encontrou. Agora, antes de bloquear, um
+subagente novo tenta refutá-lo a partir dos mesmos arquivos, e só uma
+refutação com trecho literal conferido tira o bloqueio.
+
+### Added
+
+- **Subagente `security-finding-verifier`**
+  (`plugins/cstk/agents/security-finding-verifier.md`), só leitura (Read,
+  Grep, Glob), modelo opus:
+  - recebe um achado por vez, mais os arquivos que o gate revisou e as
+    fontes permitidas, sem o raciocínio do gate;
+  - responde `upheld`, `refuted` (com o elemento refutado: evidência, ator,
+    controle ou fronteira) ou `undetermined` (com o fato que falta), em
+    JSON;
+  - refutar exige citar um trecho literal de uma linha de arquivo;
+    plausibilidade, dificuldade do ataque e mitigação prometida não contam.
+- **Etapa de verificação no gate `owasp-security`** dos dois orquestradores
+  (bloco `quality-gates` das referências `specify`, `plan` e `create-tasks`,
+  raiz e feature):
+  - um spawn do verificador por achado bloqueante, antes do BloqueioHumano;
+  - o orquestrador confere cada trecho citado com a tool Read e nunca o
+    coloca em comando de shell (é texto de arquivo do projeto);
+  - só `refuted` com todo trecho conferido desbloqueia, registrando uma
+    Decisão `descartar-por-refutacao` com `path:line`; `upheld`,
+    `undetermined`, resposta fora do formato ou falha do spawn mantêm o
+    bloqueio, com o motivo no contexto;
+  - sem spawn disponível, o orquestrador não verifica por conta própria e
+    bloqueia como antes.
+- **Nota na `owasp-security`** (seção de relato): os achados bloqueantes vão
+  para o verificador, então a evidência e a fronteira precisam poder ser
+  conferidas por quem não viu o raciocínio.
+
+### Changed
+
+- README e README.pt-BR: o `cstk install --scope project agente-00c-runtime`
+  copia 8 agents (eram 7).
+
+### Tests
+
+- `tests/test_security-finding-verifier.sh` (5 cenários, interno): contrato
+  do agente, fiação nas 6 cópias do bloco `quality-gates`, ordem do bloco e
+  a citação na skill.
+
 ## [10.25.1] - 2026-12-05
 
 A página de feature do painel mostrava "Base degradada — caminho do projeto
@@ -9584,6 +9630,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.26.0]: https://github.com/JotJunior/cstk/releases/tag/v10.26.0
 [10.25.1]: https://github.com/JotJunior/cstk/releases/tag/v10.25.1
 [10.25.0]: https://github.com/JotJunior/cstk/releases/tag/v10.25.0
 [10.24.1]: https://github.com/JotJunior/cstk/releases/tag/v10.24.1

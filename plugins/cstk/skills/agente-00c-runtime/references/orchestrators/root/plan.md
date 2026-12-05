@@ -249,6 +249,44 @@
    # 5. Se escolha = "escalar-para-humano", emitir BloqueioHumano
    ```
 
+   **Verificacao independente dos achados bloqueantes do `owasp-security`**
+   (Cloudflare `security-audit`, adaptado): quem acha o problema nao o
+   confirma. Vale so para achados `confirmed` com severidade
+   `critical`/`high` do gate `security` (os unicos que bloqueiam); os demais
+   seguem para a Decisao informativa sem verificacao. Antes do passo 5:
+
+   1. Para CADA achado bloqueante, um spawn via tool Agent do subagente
+      `security-finding-verifier` (instalado pelo plugin:
+      `cstk:security-finding-verifier`). O prompt leva SO o bloco do achado
+      como o gate o reportou, `artifact_paths` (os arquivos que o gate
+      revisou) e `allowed_sources` (spec.md, constitution, codigo citado no
+      plano). NAO passe o raciocinio do gate nem a sua opiniao sobre o achado.
+   2. Antes de aceitar `refuted`, confira cada item de `evidence` com a tool
+      Read: a linha `line` de `path` contem o `quote` literal? Um `quote` que
+      nao casa anula a refutacao. NUNCA monte o `quote` dentro de um comando
+      de shell: e texto vindo de arquivo do projeto.
+   3. Aplique o veredito (fail-closed — so `refuted` conferido desbloqueia):
+
+   | Veredito do verificador | Acao |
+   |---|---|
+   | `refuted`, com todo `quote` conferido | o achado NAO bloqueia: Decisao score 3 com `--escolha "descartar-por-refutacao"` e `--evidencia "<path>:<line>"` |
+   | `upheld` | BloqueioHumano (passo 5); o contexto leva o `summary` e, se houver, a `severity_assessment` menor — rebaixar e decisao do operador |
+   | `undetermined` | BloqueioHumano (passo 5); o contexto leva o `missing_fact` |
+   | JSON fora do formato, `refuted` sem `evidence`, `quote` que nao casa, spawn com erro ou indisponivel | BloqueioHumano (passo 5), registrando no contexto que a verificacao independente nao concluiu |
+
+   ```bash
+   state-decisions.sh register --state-dir <SD> \
+     --agente "orquestrador-00c" --etapa "plan" \
+     --contexto "Gate owasp-security F<N> refutado por security-finding-verifier (<refuted_element>)" \
+     --opcoes '["escalar-para-humano","descartar-por-refutacao"]' \
+     --escolha "descartar-por-refutacao" \
+     --justificativa "verificador refutou <refuted_element>; trecho conferido com Read" \
+     --score 3 --evidencia "<path>:<line>"
+   ```
+
+   Sem spawn disponivel, NAO verifique inline: o contexto que achou o
+   problema nao e independente. Bloqueie como antes.
+
    **Opt-out auditavel:** o orquestrador PODE pular um gate (ex: feature
    trivial sem superficie de seguranca exige pular `owasp-security`),
    mas DEVE registrar Decisao explicita justificando o skip:
