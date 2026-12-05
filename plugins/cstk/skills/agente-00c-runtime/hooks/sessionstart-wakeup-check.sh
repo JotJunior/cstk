@@ -9,6 +9,11 @@
 # criou o diagnostico `state-ondas.sh wakeup-check`, mas ele so roda quando
 # alguem chama o resume. Este hook o roda sozinho no inicio da sessao.
 #
+# Tambem avisa da onda ABERTA sem tool call recente (`stalled`, issue #258):
+# fechar o terminal no meio de uma onda mata o subagente orquestrador e
+# deixa a onda aberta, sem agendamento a vencer. O sinal e indicio (um
+# comando longo em background produz o mesmo), e o aviso diz isso.
+#
 # Contrato do harness (spike `claude -p` 2.1.332 em 2026-11-28 +
 # https://code.claude.com/docs/en/hooks#sessionstart):
 #   stdin  = JSON com `cwd`, `hook_event_name`="SessionStart" e `source`
@@ -112,13 +117,31 @@ done
 [ -n "$_SWC_ONDAS" ] || exit 0
 
 _SWC_LINES=""
+_SWC_STALLED=""
 
 # _swc_check KIND SHORT DIR -> acrescenta uma linha a _SWC_LINES quando o
-# wakeup-check responde `missed (scheduled-for=<ISO> overdue-seconds=<N>)`.
+# wakeup-check responde `missed (scheduled-for=<ISO> overdue-seconds=<N>)`,
+# ou a _SWC_STALLED quando responde
+# `stalled (wave-open last-activity=<ISO> idle-seconds=<N>)`.
 _swc_check() {
   _swc_out=$(sh "$_SWC_ONDAS" wakeup-check --state-dir "$3" 2>/dev/null) || return 0
   case "$_swc_out" in
     'missed ('*) ;;
+    'stalled ('*)
+      _swc_at=$(printf '%s' "$_swc_out" | sed -n 's/.*last-activity=\([0-9T:Z-]*\) .*/\1/p')
+      _swc_idle=$(printf '%s' "$_swc_out" | sed -n 's/.*idle-seconds=\([0-9]*\)).*/\1/p')
+      case "$_swc_at" in ''|*[!0-9T:Z-]*) return 0 ;; esac
+      case "$_swc_idle" in ''|*[!0-9]*) return 0 ;; esac
+      _swc_min=$((_swc_idle / 60))
+      if [ "$1" = "agente-00c" ]; then
+        _swc_line="- agente-00c: onda aberta, ultima tool call em $_swc_at (ha ${_swc_min} min). Se nenhuma outra sessao estiver executando, retome com /agente-00c-resume"
+      else
+        _swc_line="- feature-00c $2: onda aberta, ultima tool call em $_swc_at (ha ${_swc_min} min). Se nenhuma outra sessao estiver executando, retome com /feature-00c-resume $2"
+      fi
+      _SWC_STALLED="${_SWC_STALLED}${_swc_line}
+"
+      return 0
+      ;;
     *) return 0 ;;
   esac
   _swc_at=$(printf '%s' "$_swc_out" | sed -n 's/.*scheduled-for=\([0-9T:Z-]*\) .*/\1/p')
@@ -157,10 +180,23 @@ if [ -d "$_SWC_SCOPE/.claude/feature-00c-state" ]; then
   done
 fi
 
-[ -n "$_SWC_LINES" ] || exit 0
+[ -n "$_SWC_LINES$_SWC_STALLED" ] || exit 0
 
-_swc_msg="cstk: onda agendada que nao disparou (o agendamento vive na sessao que o criou; esta sessao e nova):
+_swc_msg=""
+if [ -n "$_SWC_LINES" ]; then
+  _swc_msg="cstk: onda agendada que nao disparou (o agendamento vive na sessao que o criou; esta sessao e nova):
 ${_SWC_LINES}Para reaproveitar o agendamento original, reabra a sessao que o criou com claude --resume."
+fi
+if [ -n "$_SWC_STALLED" ]; then
+  _swc_stalled_msg="cstk: onda aberta sem tool call recente (a sessao que a executava pode ter sido encerrada; um comando longo em background produz o mesmo sinal):
+${_SWC_STALLED}O resume pede confirmacao antes de fechar a onda interrompida."
+  if [ -n "$_swc_msg" ]; then
+    _swc_msg="${_swc_msg}
+${_swc_stalled_msg}"
+  else
+    _swc_msg=$_swc_stalled_msg
+  fi
+fi
 _swc_ctx="${_swc_msg}
 Instrucao para o assistente: informe o operador sobre isto no inicio da conversa e NAO retome nenhuma execucao por conta propria."
 

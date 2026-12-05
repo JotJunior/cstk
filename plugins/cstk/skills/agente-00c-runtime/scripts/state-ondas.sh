@@ -204,7 +204,7 @@
 #         --now existe para teste (default: relogio UTC).
 #
 #   state-ondas.sh wakeup-check --state-dir DIR [--now ISO]
-#                               [--grace-seconds N]
+#                               [--grace-seconds N] [--stall-seconds N]
 #       — Diagnostico READ-ONLY (issue #248): o wakeup agendado vive na
 #         SESSAO que o agendou (Claude Code 2.1.329: sessao nova nao
 #         re-executa agendamento salvo; `claude --resume` da propria sessao
@@ -212,12 +212,40 @@
 #         parada por isso. Stdout (1 linha, sempre exit 0):
 #           ok (status=<S>)                 execucao nao esta em_andamento
 #           ok (no-wave) | ok (wave-open)   nada agendado a verificar
+#           stalled (wave-open last-activity=<ISO> idle-seconds=<N>)
 #           unknown (no-schedule-recorded)  onda fechada sem horario gravado
 #           unknown (unparseable-schedule)  horario gravado ilegivel
 #           ok (scheduled-for=<ISO>)        ainda no prazo (+ grace)
 #           missed (scheduled-for=<ISO> overdue-seconds=<N>)
 #         Em `missed`, emite tambem DIAG|warning|wave-wakeup-missed em
 #         stderr. Nunca retoma nada sozinho. --grace-seconds default 600.
+#         `stalled` (issue #258): onda ABERTA cuja ultima tool call
+#         registrada (ultima linha do sidecar tool-call-ticks.log, gravado
+#         pelo hook posttooluse-tool-call-tick.sh) e mais antiga que
+#         --stall-seconds (default 1800). E INDICIO de onda interrompida
+#         (terminal fechado, subagente parado), nao prova: um comando longo
+#         em background deixa a onda sem tool call pelo mesmo tempo. Emite
+#         DIAG|warning|wave-open-stalled. Sem sidecar legivel (hook de tick
+#         nao registrado, onda recem-aberta) responde `ok (wave-open)`:
+#         sem registro de atividade nao ha o que afirmar.
+#
+#   state-ondas.sh close-interrupted --state-dir DIR
+#                               --cause operator-stop|session-lost
+#                               [--tasks-md PATH]
+#       — Fecha a onda ABERTA de uma execucao interrompida SEM avancar a
+#         fase (issue #258). O `reconcile-wave` supoe que o orquestrador
+#         concluiu a etapa e so esqueceu de fechar a onda; aplicado a uma
+#         onda interrompida ele avancaria `current_stage` com a etapa pela
+#         metade. Aqui a onda fecha com `threshold_proxy_atingido` (o motivo
+#         ja usado para "fechar sem avancar"), `current_stage` fica intacto
+#         e `next_instruction` manda CONTINUAR a mesma etapa. Causas:
+#         `operator-stop` (o operador parou o subagente orquestrador) e
+#         `session-lost` (a sessao acabou com a onda aberta). --tasks-md, em
+#         execute-task, faz o back-fill de .tasks[] antes de fechar
+#         (reconcile-tasks, best-effort). Idempotente: onda fechada ou
+#         inexistente => stdout `noop (<status>)`, exit 0. Emite
+#         DIAG|warning|wave-interrupted-closed. Stdout:
+#         `closed-interrupted (phase=<FASE> cause=<CAUSA>)`.
 #
 # Exit codes:
 #   0 sucesso
@@ -1613,6 +1641,10 @@ USO:
   state-ondas.sh current-id     --state-dir DIR
   state-ondas.sh record-schedule --state-dir DIR --delay-seconds N [--now ISO]
   state-ondas.sh wakeup-check   --state-dir DIR [--now ISO] [--grace-seconds N]
+                                [--stall-seconds N]
+  state-ondas.sh close-interrupted --state-dir DIR
+                                --cause operator-stop|session-lost
+                                [--tasks-md PATH]
   state-ondas.sh git-commit     --state-dir DIR --projeto-alvo-path PATH
                                 --motivo MOTIVO [--onda-id ID]
 
@@ -1908,12 +1940,13 @@ _so_cmd_record_schedule() {
 }
 
 _so_cmd_wakeup_check() {
-  _wc_sdir=""; _wc_now=""; _wc_grace=600
+  _wc_sdir=""; _wc_now=""; _wc_grace=600; _wc_stall=1800
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --state-dir)     _wc_sdir=$2; shift 2 ;;
       --now)           _wc_now=$2; shift 2 ;;
       --grace-seconds) _wc_grace=$2; shift 2 ;;
+      --stall-seconds) _wc_stall=$2; shift 2 ;;
       *) _so_die_usage "wakeup-check: flag desconhecida: $1" ;;
     esac
   done
@@ -1921,6 +1954,15 @@ _so_cmd_wakeup_check() {
   case "$_wc_grace" in
     ''|*[!0-9]*) _so_die_usage "wakeup-check: --grace-seconds exige inteiro >= 0 (obtido '$_wc_grace')" ;;
   esac
+  case "$_wc_stall" in
+    ''|*[!0-9]*) _so_die_usage "wakeup-check: --stall-seconds exige inteiro >= 0 (obtido '$_wc_stall')" ;;
+  esac
+  if [ -n "$_wc_now" ]; then
+    _wc_now_e=$(_so_iso_to_epoch "$_wc_now") \
+      || _so_die_usage "wakeup-check: --now ilegivel (esperado YYYY-MM-DDTHH:MM:SSZ): $_wc_now"
+  else
+    _wc_now_e=$(date -u +%s)
+  fi
   _so_require_jq
   _so_state_present "$_wc_sdir" || _so_die "wakeup-check: state ausente em $_wc_sdir" 1
   _wc_rw="$(_so_self_dir)/state-rw.sh"
@@ -1935,7 +1977,31 @@ _so_cmd_wakeup_check() {
   _wc_ws=$(_so_cmd_wave_status --state-dir "$_wc_sdir")
   case "$_wc_ws" in
     none) printf 'ok (no-wave)\n'; return 0 ;;
-    open) printf 'ok (wave-open)\n'; return 0 ;;
+    open)
+      # Onda aberta: a unica evidencia de atividade com horario e o sidecar
+      # de ticks (1 linha ISO por tool call). Sem linha legivel, nada a
+      # afirmar.
+      _wc_tick=$(tail -n 1 "$(_so_ticks_file "$_wc_sdir")" 2>/dev/null) || _wc_tick=""
+      _wc_tick_e=""
+      if [ -n "$_wc_tick" ]; then
+        _wc_tick_e=$(_so_iso_to_epoch "$_wc_tick") || _wc_tick_e=""
+      fi
+      if [ -z "$_wc_tick_e" ]; then
+        printf 'ok (wave-open)\n'
+        return 0
+      fi
+      _wc_idle=$((_wc_now_e - _wc_tick_e))
+      if [ "$_wc_idle" -gt "$_wc_stall" ]; then
+        printf 'stalled (wave-open last-activity=%s idle-seconds=%s)\n' "$_wc_tick" "$_wc_idle"
+        diag_emit warning wave-open-stalled \
+          "a onda esta aberta e a ultima tool call registrada foi em $_wc_tick (ha ${_wc_idle}s)" \
+          "se nenhuma outra sessao estiver executando esta onda, retome com /agente-00c-resume ou /feature-00c-resume; um comando longo em background produz o mesmo sinal" \
+          || :
+        return 0
+      fi
+      printf 'ok (wave-open)\n'
+      return 0
+      ;;
   esac
 
   _wc_sched=$(sh "$_wc_rw" get --state-dir "$_wc_sdir" \
@@ -1948,13 +2014,6 @@ _so_cmd_wakeup_check() {
     return 0
   fi
 
-  if [ -n "$_wc_now" ]; then
-    _wc_now_e=$(_so_iso_to_epoch "$_wc_now") \
-      || _so_die_usage "wakeup-check: --now ilegivel (esperado YYYY-MM-DDTHH:MM:SSZ): $_wc_now"
-  else
-    _wc_now_e=$(date -u +%s)
-  fi
-
   _wc_over=$((_wc_now_e - _wc_sched_e))
   if [ "$_wc_over" -gt "$_wc_grace" ]; then
     printf 'missed (scheduled-for=%s overdue-seconds=%s)\n' "$_wc_sched" "$_wc_over"
@@ -1965,6 +2024,61 @@ _so_cmd_wakeup_check() {
     return 0
   fi
   printf 'ok (scheduled-for=%s)\n' "$_wc_sched"
+}
+
+_so_cmd_close_interrupted() {
+  _ci_sdir=""; _ci_cause=""; _ci_md=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --state-dir) _ci_sdir=$2; shift 2 ;;
+      --cause)     _ci_cause=$2; shift 2 ;;
+      --tasks-md)  _ci_md=$2; shift 2 ;;
+      *) _so_die_usage "close-interrupted: flag desconhecida: $1" ;;
+    esac
+  done
+  [ -n "$_ci_sdir" ] || _so_die_usage "close-interrupted: --state-dir obrigatorio"
+  case "$_ci_cause" in
+    operator-stop) _ci_txt="subagente orquestrador parado pelo operador" ;;
+    session-lost)  _ci_txt="sessao encerrada com a onda aberta" ;;
+    '') _so_die_usage "close-interrupted: --cause obrigatorio (operator-stop|session-lost)" ;;
+    *)  _so_die_usage "close-interrupted: --cause invalido: $_ci_cause (esperado operator-stop|session-lost)" ;;
+  esac
+  _so_require_jq
+  _so_state_present "$_ci_sdir" || _so_die "close-interrupted: state ausente em $_ci_sdir" 1
+
+  # So fecha onda ABERTA: chamar de novo, ou depois de o orquestrador ter
+  # fechado a onda por conta propria, e no-op (sem double-count em `end`).
+  _ci_ws=$(_so_cmd_wave_status --state-dir "$_ci_sdir")
+  if [ "$_ci_ws" != "open" ]; then
+    printf 'noop (%s)\n' "$_ci_ws"
+    return 0
+  fi
+
+  _ci_phase=$(sh "$(_so_self_dir)/state-rw.sh" get --state-dir "$_ci_sdir" --field '.current_stage' 2>/dev/null) \
+    || _ci_phase=""
+  # A fase entra em next_instruction e no stdout: so token de etapa.
+  _so_is_stage_token "$_ci_phase" || _ci_phase=""
+  [ "$_ci_phase" != "null" ] || _ci_phase=""
+
+  # execute-task: registra as tasks concluidas ANTES da interrupcao (mesmo
+  # back-fill do reconcile-wave). Best-effort.
+  if [ "$_ci_phase" = "execute-task" ] && [ -n "$_ci_md" ]; then
+    _so_cmd_reconcile_tasks --state-dir "$_ci_sdir" --tasks-md "$_ci_md" >/dev/null 2>&1 || :
+  fi
+
+  if [ -n "$_ci_phase" ]; then
+    _ci_instr="Continuar etapa $_ci_phase — a onda anterior foi interrompida ($_ci_txt). O trabalho parcial ficou em disco e NAO foi dado como concluido: conferir o que existe antes de refazer."
+  else
+    _ci_instr="Continuar a etapa corrente — a onda anterior foi interrompida ($_ci_txt). O trabalho parcial ficou em disco e NAO foi dado como concluido: conferir o que existe antes de refazer."
+  fi
+  _so_cmd_end --state-dir "$_ci_sdir" --motivo-termino threshold_proxy_atingido \
+    --next-instruction "$_ci_instr" >/dev/null
+
+  diag_emit warning wave-interrupted-closed \
+    "onda interrompida fechada sem avancar a fase (causa: $_ci_cause; fase: ${_ci_phase:-desconhecida})" \
+    "a proxima onda continua a mesma etapa; retome com /agente-00c-resume ou /feature-00c-resume" \
+    || :
+  printf 'closed-interrupted (phase=%s cause=%s)\n' "${_ci_phase:-unknown}" "$_ci_cause"
 }
 
 _SO_SUBCMD=$1
@@ -1982,6 +2096,7 @@ case "$_SO_SUBCMD" in
   current-id)       _so_cmd_current_id "$@" ;;
   record-schedule)  _so_cmd_record_schedule "$@" ;;
   wakeup-check)     _so_cmd_wakeup_check "$@" ;;
+  close-interrupted) _so_cmd_close_interrupted "$@" ;;
   export-snapshot)  _so_cmd_export_snapshot "$@" ;;
   git-commit)       _so_cmd_git_commit "$@" ;;
   -h|--help|help)   exit 0 ;;

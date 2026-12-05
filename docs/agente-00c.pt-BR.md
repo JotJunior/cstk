@@ -88,6 +88,20 @@ de etapas.
   de alguém lembrar de olhar. Fica em silêncio no `claude --resume` (onde o
   agendamento original ainda dispara). Projeto provisionado antes dele o
   recebe no próximo `cstk hooks install`.
+- **Parar uma onda no meio** (issue #258): o orquestrador roda como
+  subagente em segundo plano, então Esc com o command pai ocioso
+  aguardando não faz nada e o subagente continua. Para parar, selecione o
+  subagente na lista de agentes e aperte `x`: o command pai recebe a
+  notificação `killed`, fecha a onda SEM avançar a etapa
+  (`state-ondas.sh close-interrupted --cause operator-stop`), não agenda
+  nada e informa o comando de retomada. Fechar o terminal no meio da onda
+  mata o subagente e deixa a onda aberta com o lock detido. No resume
+  seguinte o lock é recusado, o `wakeup-check` reporta
+  `stalled (wave-open last-activity=<ISO> idle-seconds=<N>)` quando a
+  última tool call registrada tem mais de 30 minutos, e o resume pergunta
+  antes de fechar a onda interrompida e continuar a mesma etapa. O hook
+  `SessionStart` mostra o mesmo aviso. É indício, não prova: um comando
+  longo em background deixa a onda sem tool call pelo mesmo tempo.
 - **Sem observabilidade nativa de tokens consumidos**: o orçamento de
   sessão usa proxies (tool calls da onda, wallclock, tamanho do estado).
 - **Sem `git push` cru, sem deploy externo, sem `sudo`**: por constituição da

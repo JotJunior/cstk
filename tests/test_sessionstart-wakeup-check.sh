@@ -5,7 +5,9 @@
 #
 # Cobre: aviso com onda vencida (agente + feature, cwd em subdiretorio),
 # silencio em resume/clear, sem state, onda no prazo, onda aberta e status
-# terminal; short-name fora do formato ignorado; stderr sempre vazio;
+# terminal; onda aberta sem tool call recente (issue #258: aviso com
+# ressalva, silencio com tool call recente, blocos separados);
+# short-name fora do formato ignorado; stderr sempre vazio;
 # a copia provisionada em .claude/hooks/ nunca executa runtime plantado no
 # repositorio; backend SQLite.
 
@@ -111,6 +113,67 @@ scenario_onda_no_prazo_aberta_e_terminal_nao_avisam() {
   _run_hook "$_p" startup
   [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
     || { _fail "sem aviso esperado" "out='$_CAPTURED_STDOUT'"; return 1; }
+}
+
+# _mk_open_wave DEST TICK_ISO -> state.json com uma onda ABERTA e a ultima
+# tool call registrada em TICK_ISO no sidecar do hook de tick. Montado fora
+# do projeto e movido, como _mk_wave_state.
+_mk_open_wave() {
+  _mow_tmp="$TMPDIR_TEST/mow.$$"
+  rm -rf "$_mow_tmp"
+  "$RW" init --state-dir "$_mow_tmp" --execucao-id exec-open --projeto-alvo-path /tmp/p --descricao "aberta" >/dev/null 2>&1 \
+    || { _fail "fixture" "init falhou"; return 1; }
+  "$ONDAS" start --state-dir "$_mow_tmp" >/dev/null 2>&1 || { _fail "fixture" "start falhou"; return 1; }
+  printf '%s\n' "$2" > "$_mow_tmp/tool-call-ticks.log"
+  mkdir -p "$(dirname "$1")"
+  mv "$_mow_tmp" "$1"
+}
+
+# Issue #258: terminal fechado no meio da onda deixa a onda aberta e sem
+# agendamento a vencer; o sinal disponivel e a ultima tool call registrada.
+scenario_onda_aberta_parada_avisa_com_ressalva() {
+  _p=$(_proj)
+  _mk_open_wave "$_p/.claude/agente-00c-state" 2020-01-01T00:00:00Z || return 1
+  _mk_open_wave "$_p/.claude/feature-00c-state/parada" 2020-01-01T00:00:00Z || return 1
+  _run_hook "$_p" startup
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "obtido $_CAPTURED_EXIT"; return 1; }
+  [ -z "$_CAPTURED_STDERR" ] || { _fail "stderr" "esperado vazio: $_CAPTURED_STDERR"; return 1; }
+  _sys=$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.systemMessage') \
+    || { _fail "json" "stdout nao e JSON: $_CAPTURED_STDOUT"; return 1; }
+  _ctx=$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.hookSpecificOutput.additionalContext')
+  case "$_sys" in
+    *"agente-00c: onda aberta, ultima tool call em 2020-01-01T00:00:00Z"*"/agente-00c-resume"*) ;;
+    *) _fail "aviso agente" "$_sys"; return 1 ;;
+  esac
+  case "$_sys" in
+    *"feature-00c parada: onda aberta"*"/feature-00c-resume parada"*) ;;
+    *) _fail "aviso feature" "$_sys"; return 1 ;;
+  esac
+  # o aviso nao afirma que a onda morreu
+  case "$_sys" in *"pode ter sido encerrada"*"comando longo em background"*) ;; *) _fail "ressalva" "$_sys"; return 1 ;; esac
+  case "$_sys" in *"onda agendada que nao disparou"*) _fail "bloco de agendamento indevido" "$_sys"; return 1 ;; esac
+  case "$_ctx" in *"NAO retome"*) ;; *) _fail "instrucao ao modelo" "$_ctx"; return 1 ;; esac
+}
+
+scenario_onda_aberta_com_tool_call_recente_nao_avisa() {
+  _p=$(_proj)
+  _mk_open_wave "$_p/.claude/feature-00c-state/viva" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+  _run_hook "$_p" startup
+  [ "$_CAPTURED_EXIT" = 0 ] && [ -z "$_CAPTURED_STDOUT" ] \
+    || { _fail "sem aviso esperado" "out='$_CAPTURED_STDOUT'"; return 1; }
+}
+
+scenario_agendada_vencida_e_aberta_parada_saem_em_blocos_separados() {
+  _p=$(_proj)
+  _mk_wave_state "$_p/.claude/feature-00c-state/vencida" 2020-01-01T00:00:00Z || return 1
+  _mk_open_wave "$_p/.claude/feature-00c-state/parada" 2020-01-01T00:00:00Z || return 1
+  _run_hook "$_p" startup
+  _sys=$(printf '%s' "$_CAPTURED_STDOUT" | jq -r '.systemMessage') \
+    || { _fail "json" "stdout nao e JSON: $_CAPTURED_STDOUT"; return 1; }
+  case "$_sys" in
+    *"onda agendada que nao disparou"*"feature-00c vencida: onda prevista"*"onda aberta sem tool call recente"*"feature-00c parada: onda aberta"*) ;;
+    *) _fail "dois blocos" "$_sys"; return 1 ;;
+  esac
 }
 
 scenario_short_name_fora_do_formato_e_ignorado() {

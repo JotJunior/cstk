@@ -88,6 +88,20 @@ you can review the route, instead of blindly trusting the chain of steps.
   with the resume command, so nobody has to remember to look. It stays
   silent on `claude --resume` (where the original schedule still fires).
   Projects provisioned before it get it on the next `cstk hooks install`.
+- **Stopping a wave in the middle** (issue #258): the orchestrator runs as
+  a background subagent, so pressing Esc while the parent command is idle
+  waiting for it does nothing, and the subagent keeps going. To stop it,
+  select it in the agent list and press `x`: the parent command then gets a
+  `killed` notification, closes the wave WITHOUT advancing the stage
+  (`state-ondas.sh close-interrupted --cause operator-stop`), schedules
+  nothing and tells you the resume command. Closing the terminal mid-wave
+  kills the subagent and leaves the wave open with the lock held. On the
+  next resume the lock is refused, `wakeup-check` reports
+  `stalled (wave-open last-activity=<ISO> idle-seconds=<N>)` when the last
+  recorded tool call is older than 30 minutes, and the resume asks you
+  before closing the interrupted wave and continuing the same stage. The
+  `SessionStart` hook shows the same notice. It is a hint, not proof: a long
+  background command leaves the wave without tool calls for just as long.
 - **No native observability of consumed tokens**: the session budget uses
   proxies (wave tool calls, wallclock, state size).
 - **No raw `git push`, no external deploy, no `sudo`**: by the feature's
