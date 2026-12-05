@@ -478,7 +478,7 @@ depois de copiados para `.claude/hooks/` **e** registrados em
 `.claude/settings.json`.
 
 O `cstk install --scope project agente-00c-runtime` faz isso, mas também
-copia a skill, 7 commands e 7 agents para dentro do repo. Quando você quer
+copia a skill, 7 commands e 8 agents para dentro do repo. Quando você quer
 apenas os hooks:
 
 ```bash

@@ -501,6 +501,13 @@ _is_internal_test() {
       # sumir do prompt, o bug (escalar ameaca fabricada) volta silenciosamente.
       [ -f "$REPO_ROOT/plugins/cstk/agents/agente-00c-feature-orchestrator.md" ] && return 0
       return 1 ;;
+    test_security-finding-verifier.sh)
+      # Smoke textual sobre o agente security-finding-verifier + a fiacao no
+      # FRAGMENT quality-gates dos 2 orquestradores (gate owasp-security).
+      # Existence-guarded: se o contrato sumir, achado do gate volta a
+      # bloquear sem verificacao independente, ou a refutar sem trecho.
+      [ -f "$REPO_ROOT/plugins/cstk/agents/security-finding-verifier.md" ] && return 0
+      return 1 ;;
     test_data-veracity-verifier.sh)
       # Smoke textual sobre o agente data-veracity-verifier + a fiacao nos 2
       # orquestradores (Principio VI — Veracidade de Dados / Zero Fabricacao).

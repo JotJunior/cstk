@@ -173,6 +173,13 @@ you cannot state the concrete damage, the severity is lower than it feels.
 - Fix: <smallest change that enforces the invariant at the last trusted decision point, plus a regression test>
 ```
 
+In the `agente-00c`/`feature-00c` pipeline, every `confirmed` `critical` or
+`high` finding from the plan gate goes to an independent verifier
+(`security-finding-verifier`) that sees only the finding and the artifacts and
+tries to disprove it. It can overturn a finding only by quoting a line from a
+file, so write the Evidence and the Boundary so that someone without your
+reasoning can check them.
+
 After the findings, list **hardening notes** separately, then state the
 **coverage**: what was reviewed and what was not. A partial review says it is
 partial; never imply that the parts not reviewed are fine.
