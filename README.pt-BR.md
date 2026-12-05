@@ -522,8 +522,9 @@ Quando o plugin já fornece os hooks, o `cstk hooks install` pula o
 provisionamento clássico (plugin vence) e, se o projeto **ainda** carrega um
 registro clássico no `settings.json`, as duas camadas dispararam juntas.
 Nesse caso ele pergunta se pode remover o bloco clássico, apagando apenas as
-entradas dos hooks 00c — hooks de terceiros e todas as demais chaves do
-arquivo são preservados — e gravando backup em
+entradas dos hooks 00c que o plugin também registra — hooks de terceiros, o
+opt-in `posttooluse-loose-usage.sh` (que o plugin não traz) e todas as
+demais chaves do arquivo são preservados — e gravando backup em
 `settings.json.bak-pre-dedup`. Use `--remove-classic` para pular o prompt
 (scripts/CI). Sem TTY e sem a flag o bloco é **mantido**, com aviso: o
 `settings.json` é do operador e nunca é reescrito sem consentimento

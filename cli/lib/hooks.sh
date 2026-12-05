@@ -784,19 +784,52 @@ apply_guard_hooks() {
 # nenhum hook sao podados, e `.hooks` inteiro so some se ficar vazio.
 _HOOKS_CLASSIC_RE='/\.claude/hooks/(pretooluse-bash-guard|posttooluse-tool-call-tick|posttooluse-agent-usage|posttooluse-loose-usage|sessionstart-wakeup-check)\.sh$'
 
-# _hooks_classic_count SETTINGS -> imprime quantas entradas de hook do
-# runtime 00c existem no arquivo (0 se ausente/ilegivel/JSON invalido).
+# O que sai do arquivo e SO o que o vencedor de fato registra: remover um
+# hook que o vencedor nao tem desliga o hook em vez de deduplicar. Caso
+# real: o `posttooluse-loose-usage.sh` (opt-in de captura de consumo avulso)
+# nao esta no hooks.json do plugin por desenho; o dedup "plugin vence" o
+# removia junto e a captura parava sem aviso.
+#
+# Hooks que o plugin registra — espelho de plugins/cstk/hooks/hooks.json
+# (paridade conferida por tests/cstk/test_hooks.sh).
+_HOOKS_PLUGIN_PROVIDED='pretooluse-bash-guard posttooluse-tool-call-tick sessionstart-wakeup-check'
+# Hook aposentado: sai sempre, nenhum vencedor o registra e o registro
+# apontaria para um script que o provisionamento ja apaga.
+_HOOKS_RETIRED='posttooluse-agent-usage'
+
+# _hooks_re_for NOMES -> regex que casa so os hooks listados (separados por
+# espaco) mais os aposentados.
+_hooks_re_for() {
+  _hrf_alt=$(printf '%s %s' "$1" "$_HOOKS_RETIRED" | tr -s ' ' '\n' | sed '/^$/d' | sort -u | paste -sd '|' -)
+  printf '/\\.claude/hooks/(%s)\\.sh$' "$_hrf_alt"
+}
+
+# _hooks_registered_in FILE -> nomes dos hooks 00c registrados em FILE
+# (separados por espaco; vazio se ausente/ilegivel).
+_hooks_registered_in() {
+  [ -f "$1" ] || return 0
+  jq --arg re "$_HOOKS_CLASSIC_RE" -r '
+    [ (.hooks // {}) | to_entries[] | .value[]? | .hooks[]?
+      | (.command // "") | select(test($re))
+      | capture("/\\.claude/hooks/(?<n>[a-z-]+)\\.sh$").n ] | unique | join(" ")
+  ' "$1" 2>/dev/null || :
+}
+
+# _hooks_classic_count SETTINGS [RE] -> imprime quantas entradas de hook do
+# runtime 00c (ou as que casam RE) existem no arquivo (0 se ausente/
+# ilegivel/JSON invalido).
 _hooks_classic_count() {
   [ -f "$1" ] || { printf '0'; return 0; }
-  jq --arg re "$_HOOKS_CLASSIC_RE" -r '
+  jq --arg re "${2:-$_HOOKS_CLASSIC_RE}" -r '
     [ (.hooks // {}) | to_entries[] | .value[]? | .hooks[]?
       | select((.command // "") | test($re)) ] | length
   ' "$1" 2>/dev/null || printf '0'
 }
 
-# _hooks_strip_classic SETTINGS -> stdout: JSON sem as entradas do cstk.
+# _hooks_strip_classic SETTINGS [RE] -> stdout: JSON sem as entradas do
+# cstk (ou so sem as que casam RE).
 _hooks_strip_classic() {
-  jq --arg re "$_HOOKS_CLASSIC_RE" '
+  jq --arg re "${2:-$_HOOKS_CLASSIC_RE}" '
     def is_cstk: (.command // "") | test($re);
     if has("hooks") then
       .hooks |= ( with_entries(
@@ -834,13 +867,17 @@ _hooks_prompt_yn() {
 # "o plugin"; `hooks install --local` passa "o registro em
 # settings.local.json" (e vice-versa) para o dedup entre os DOIS arquivos
 # de registro do projeto, que tambem somam e contariam cada tool call em
-# dobro.
+# dobro. 6o arg (opcional): nomes dos hooks que o vencedor registra
+# (separados por espaco; default = os do plugin, _HOOKS_PLUGIN_PROVIDED).
+# So esses (mais os aposentados) saem do arquivo; hook 00c que o vencedor
+# nao tem fica, com aviso informativo.
 _hooks_dedup_classic() {
   _hdc_dest=$1
   _hdc_dry=$2
   _hdc_auto=$3
   _hdc_settings="$_hdc_dest/${4:-settings.json}"
   _hdc_winner=${5:-o plugin}
+  _hdc_names=${6-$_HOOKS_PLUGIN_PROVIDED}
 
   [ -f "$_hdc_settings" ] || return 0
 
@@ -850,7 +887,17 @@ _hooks_dedup_classic() {
     return 0
   fi
 
-  _hdc_n=$(_hooks_classic_count "$_hdc_settings")
+  _hdc_re=$(_hooks_re_for "$_hdc_names")
+
+  # Hooks 00c que ficam (o vencedor nao os registra): so informa.
+  for _hdc_k in $(_hooks_registered_in "$_hdc_settings"); do
+    case " $_hdc_names $_HOOKS_RETIRED " in
+      *" $_hdc_k "*) ;;
+      *) log_info "hooks install: $_hdc_k.sh mantido em $_hdc_settings ($_hdc_winner nao o registra; removê-lo desligaria o hook)" ;;
+    esac
+  done
+
+  _hdc_n=$(_hooks_classic_count "$_hdc_settings" "$_hdc_re")
   case "$_hdc_n" in ''|0|*[!0-9]*) return 0 ;; esac
 
   log_warn "hooks install: $_hdc_settings ainda registra $_hdc_n hook(s) 00c pelo caminho classico — duplicidade com $_hdc_winner."
@@ -872,7 +919,7 @@ _hooks_dedup_classic() {
     fi
   fi
 
-  _hdc_new=$(_hooks_strip_classic "$_hdc_settings")
+  _hdc_new=$(_hooks_strip_classic "$_hdc_settings" "$_hdc_re")
   if [ -z "$_hdc_new" ]; then
     log_warn "hooks install: falha ao reescrever $_hdc_settings — bloco classico MANTIDO (arquivo intacto)"
     return 0
@@ -973,7 +1020,9 @@ avisa; nunca retoma nem escreve no state.
 
 --remove-classic: remove sem perguntar (script/CI). Sem TTY e sem essa
 flag, o bloco e MANTIDO com aviso: settings.json e do operador e nao e
-alterado sem confirmacao explicita.
+alterado sem confirmacao explicita. Sai so o que o vencedor (plugin ou o
+outro arquivo de registro) tambem registra: o opt-in
+posttooluse-loose-usage.sh, que o plugin nao traz, fica.
 
 Diferenca para `cstk install --scope project agente-00c-runtime`: aquele
 comando tambem duplica skill+commands+agents dentro do repo; este toca
@@ -1190,12 +1239,17 @@ hooks_main() {
       # nos dois = cada tool call contada em dobro. O arquivo recem-escrito
       # vence; o outro e oferecido para remocao (mesma rotina, mesmas
       # guardas: so entradas do cstk, backup, prompt/--remove-classic).
+      # Sai do outro arquivo so o que o arquivo recem-escrito registra (o
+      # opt-in de consumo avulso, sem --with-loose-usage nesta chamada,
+      # existe so no outro arquivo e tem de ficar).
       if [ "$_hooks_settings_name" = "settings.local.json" ]; then
         _hooks_dedup_classic "$_hooks_dest" "$_hooks_dry_run" "$_hooks_remove_classic" \
-          "settings.json" "o registro em settings.local.json (--local)"
+          "settings.json" "o registro em settings.local.json (--local)" \
+          "$(_hooks_registered_in "$_hooks_dest/settings.local.json")"
       else
         _hooks_dedup_classic "$_hooks_dest" "$_hooks_dry_run" "$_hooks_remove_classic" \
-          "settings.local.json" "o registro em settings.json"
+          "settings.local.json" "o registro em settings.json" \
+          "$(_hooks_registered_in "$_hooks_dest/settings.json")"
       fi
       return 0
       ;;

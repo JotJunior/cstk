@@ -978,8 +978,9 @@ _doctor_distribution_paths() {
       printf '                     presente em %s\n' "$_dp_dup_files"
       printf '  remediacao: rode `cstk hooks install` no projeto — ele oferece remover\n'
       printf '              o registro classico (ou `--remove-classic` para nao perguntar).\n'
-      printf '              Remove apenas as entradas dos hooks 00c, preserva hooks de\n'
-      printf '              terceiros e grava backup em <arquivo>.bak-pre-dedup.\n'
+      printf '              Remove apenas os hooks 00c que o plugin tambem registra,\n'
+      printf '              preserva hooks de terceiros e o opt-in de consumo avulso e\n'
+      printf '              grava backup em <arquivo>.bak-pre-dedup.\n'
       printf '              `cstk hooks status` mostra em qual arquivo esta cada registro.\n'
       _doctor_dp_notes "$_dp_plugin_root" "$_dp_classic_root"
     } >&2
