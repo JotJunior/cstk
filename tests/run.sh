@@ -368,6 +368,12 @@ _is_internal_test() {
       # Se a fonte sumir, volta a ser orfao real.
       [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
       return 1 ;;
+    test_owasp-security-verdicts.sh)
+      # Smoke textual: regras de veredito e severidade da skill
+      # owasp-security e a atribuicao no THIRD-PARTY-NOTICES. Assert no .md
+      # (skill sem script) — existence-guarded a SKILL.md portadora.
+      [ -f "$REPO_ROOT/plugins/cstk/skills/owasp-security/SKILL.md" ] && return 0
+      return 1 ;;
     test_command-wakeup-schedule.sh)
       # Smoke textual (issue #248): record-schedule apos ScheduleWakeup nos
       # 4 commands pai e wakeup-check nos 2 resumes. Assert no .md, nao em

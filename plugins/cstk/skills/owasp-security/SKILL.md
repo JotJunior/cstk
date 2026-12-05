@@ -12,7 +12,9 @@ Apply these security standards when writing or reviewing code.
 > high-signal findings. It is **not**, and does not replace, a formal audit,
 > pentest, or certification: the breadth of the catalog (10+ frameworks) means
 > *checklist* coverage, not exhaustive verification. Use it to raise the security
-> floor and to prioritize; treat findings as starting points, not verdicts.
+> floor and to prioritize. When you report findings, follow
+> [Reporting findings](#reporting-findings-verdict-and-severity): every finding
+> carries a verdict, and only a confirmed one carries a severity.
 
 ## Deep references
 
@@ -91,6 +93,106 @@ Deep dive: [`references/crypto-modern.md`](./references/crypto-modern.md)
 - [ ] Fail-closed on errors (deny, not allow)
 - [ ] All exceptions logged with context
 - [ ] Consistent error responses (no enumeration)
+
+## Reporting findings: verdict and severity
+
+The checklist above tells you where to look. A finding is what survives this
+section. Apply it whenever you report a review — of code, of a diff, or of a
+design artifact (`spec.md`, `plan.md`). Writing code with the skill as a guide
+does not produce findings; reviewing does.
+
+### A finding names a boundary and a result
+
+For every candidate, state all of these. If one is missing, it is not a finding
+yet.
+
+- **Who**: the lower-trust actor (anonymous user, another tenant, a fetched web
+  page feeding an LLM, a pull request from a fork).
+- **Input**: what that actor controls (field, header, file, tool argument).
+- **Control**: the check that should stop it, and where it should run.
+- **Crossed boundary and result**: whose data, account, or resource is affected,
+  and what concretely happens (reads another tenant's record, runs a command,
+  skips authentication).
+- **Evidence**: `path:line` in the code, or the section of the design artifact
+  that establishes it.
+
+A missing best practice with no affected principal or resource is a **hardening
+note**, not a finding. If another layer visibly stops the attack, the absence of
+a second layer is also a hardening note (defense in depth is advice, not a
+vulnerability).
+
+### Three verdicts
+
+- **`confirmed`** — the path from input to effect is complete in the evidence,
+  no visible control prevents it, and the effect is the one observed or written
+  in the source. Only `confirmed` findings get a severity.
+- **`needs_validation`** — the path is grounded in the evidence, but one fact
+  that decides the outcome is not in it: proxy or gateway behaviour, provider or
+  IAM settings, deployment topology, a header set outside the repository. Write
+  the **exact missing fact** and how the owner can check it without touching
+  production. Never give it a severity, never fill the missing fact with a
+  plausible guess, and never present it as a low-confidence confirmed finding.
+- **`rejected`** — the evidence disproves the candidate (a control on the path
+  stops it). Keep it out of the findings list; mention it only when the reader
+  would otherwise raise it again.
+
+**Design artifacts are evidence too.** When reviewing a `plan.md` or `spec.md`,
+the document is the source. A flaw the design itself establishes — an endpoint
+it exposes with no authentication model, tenant data it stores with no isolation
+rule, a token it passes to a component that does not need it — is `confirmed`
+from the document, with severity. `needs_validation` is reserved for a fact the
+artifact does not state and that would change the verdict.
+
+### Severity (confirmed only)
+
+Severity follows the demonstrated effect, never how bad the category sounds.
+It cannot exceed what the evidence shows.
+
+| Severity | Anchor |
+|----------|--------|
+| `critical` | An unauthenticated actor gets code execution, the whole data store, or takeover of arbitrary accounts. |
+| `high` | An explicit control is fully defeated with real consequences: authentication bypass, cross-tenant read or write, stored script running for other users, code execution by an authenticated user, an unauthenticated actor stopping a shared service. |
+| `medium` | A real boundary violation with limited reach, uncommon preconditions, or effect confined to a narrow set of resources. |
+| `low` | Disclosure of non-secret internals, or an effect that costs sustained effort for little gain. |
+| `informational` | Confirmed but with minimal impact; mostly useful as a step inside a larger finding. |
+
+To separate `high` from `medium`, ask: does the result **fully defeat** an
+explicit control on an action with real consequences, or only **weaken** it? If
+you cannot state the concrete damage, the severity is lower than it feels.
+
+### Report format
+
+```markdown
+### F<N> — <short title>
+- Verdict: confirmed | needs_validation
+- Severity: critical | high | medium | low | informational   (confirmed only)
+- Boundary: <who> → <input> → <control that fails> → <affected principal/resource>
+- Evidence: <path:line or artifact section>
+- Result: <what concretely happens>
+- Missing fact: <exact fact> — how the owner can check it   (needs_validation only)
+- Fix: <smallest change that enforces the invariant at the last trusted decision point, plus a regression test>
+```
+
+After the findings, list **hardening notes** separately, then state the
+**coverage**: what was reviewed and what was not. A partial review says it is
+partial; never imply that the parts not reviewed are fine.
+
+### Reporting anti-patterns
+
+1. A checklist deviation presented as a vulnerability.
+2. Defense-in-depth advice with no reachable boundary violation.
+3. Guessing proxy, provider, browser, identity, or deployment behaviour that is
+   not in the evidence, instead of `needs_validation`.
+4. Treating an action the same principal is allowed to take, or harm only to
+   oneself, as a cross-boundary result.
+5. Reporting an effect stronger than the evidence (a parser crash as code
+   execution, ordinary load as an outage of a shared service).
+6. Severity on a `needs_validation` finding.
+7. A finding with no `path:line` or artifact section.
+8. Generic hardening advice as the fix, where a specific source change exists.
+
+> The verdict model, severity anchors, and anti-patterns above are adapted from
+> Cloudflare's `security-audit` skill (MIT) — see `THIRD-PARTY-NOTICES.md`.
 
 ## Secure Code Patterns
 
