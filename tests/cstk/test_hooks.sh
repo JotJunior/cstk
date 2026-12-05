@@ -945,6 +945,89 @@ scenario_dedup_remove_classic_sem_prompt() {
   return 0
 }
 
+# _settings_com_loose_usage FILE -> bloco classico com os 3 hooks 00c E o
+# opt-in de captura de consumo avulso (posttooluse-loose-usage.sh), que o
+# hooks.json do plugin nao registra.
+_settings_com_loose_usage() {
+  mkdir -p "$(dirname "$1")"
+  cat > "$1" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pretooluse-bash-guard.sh", "timeout": 5}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "*", "hooks": [
+        {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-tool-call-tick.sh", "timeout": 5},
+        {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-loose-usage.sh", "timeout": 5}
+      ]}
+    ],
+    "SessionStart": [
+      {"matcher": "startup", "hooks": [{"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/sessionstart-wakeup-check.sh", "timeout": 5}]}
+    ]
+  }
+}
+EOF
+}
+
+# Caso real (2026-12-05): o dedup "plugin vence" removia tambem o opt-in de
+# consumo avulso, que o plugin nao fornece, e a captura parava sem aviso.
+scenario_dedup_plugin_mantem_loose_usage_que_o_plugin_nao_fornece() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture)
+  _home=$(_plugin_home_fixture enabled-with-hooks)
+  _proj="$TMPDIR_TEST/proj-dedup-loose"
+  _settings_com_loose_usage "$_proj/.claude/settings.json"
+
+  _hooks_main_run_home "$_home" install --project-path "$_proj" --catalog "$_cat" --remove-classic
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  _s="$_proj/.claude/settings.json"
+  [ "$(_n_hooks_cstk "$_s")" = "1" ] \
+    || { _fail "remocao" "esperado so o loose-usage restante, obtido $(_n_hooks_cstk "$_s"): $(cat "$_s")"; return 1; }
+  jq -e '[.hooks.PostToolUse[].hooks[].command] == ["\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-loose-usage.sh"]' \
+    "$_s" >/dev/null || { _fail "loose-usage" "registro do opt-in perdido: $(cat "$_s")"; return 1; }
+  jq -e 'has("hooks") and (.hooks | has("PreToolUse") | not) and (.hooks | has("SessionStart") | not)' "$_s" >/dev/null \
+    || { _fail "duplicados" "hooks fornecidos pelo plugin deveriam ter saido: $(cat "$_s")"; return 1; }
+  assert_stderr_contains "registro classico removido" || return 1
+  assert_stderr_contains "posttooluse-loose-usage.sh mantido" || return 1
+  assert_stderr_contains "(3 entrada(s))" || return 1
+  return 0
+}
+
+# So o loose-usage registrado: nada a deduplicar com o plugin, arquivo intacto.
+scenario_dedup_plugin_so_loose_usage_e_noop() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture)
+  _home=$(_plugin_home_fixture enabled-with-hooks)
+  _proj="$TMPDIR_TEST/proj-dedup-so-loose"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-loose-usage.sh","timeout":5}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  cp "$_proj/.claude/settings.json" "$TMPDIR_TEST/so-loose.orig"
+
+  _hooks_main_run_home "$_home" install --project-path "$_proj" --catalog "$_cat" --remove-classic
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT"; return 1; }
+  cmp -s "$_proj/.claude/settings.json" "$TMPDIR_TEST/so-loose.orig" \
+    || { _fail "arquivo alterado" "$(cat "$_proj/.claude/settings.json")"; return 1; }
+  [ -e "$_proj/.claude/settings.json.bak-pre-dedup" ] \
+    && { _fail "backup" "noop nao deveria gravar backup"; return 1; }
+  case "$_CAPTURED_STDERR" in *"duplicidade com o plugin"*) _fail "aviso falso de duplicidade" "$_CAPTURED_STDERR"; return 1 ;; esac
+  return 0
+}
+
+# A lista de hooks que o dedup trata como "fornecidos pelo plugin" tem de
+# bater com o hooks.json real do plugin.
+scenario_dedup_lista_do_plugin_bate_com_hooks_json() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _real=$(jq -r '[.. | .command? // empty | capture("/hooks/(?<n>[a-z-]+)\\.sh").n] | unique | join(" ")' \
+    "$REPO_ROOT/plugins/cstk/hooks/hooks.json")
+  _decl=$(sed -n "s/^_HOOKS_PLUGIN_PROVIDED='\(.*\)'$/\1/p" "$REPO_ROOT/cli/lib/hooks.sh" | tr ' ' '\n' | sort | paste -sd ' ' -)
+  [ -n "$_real" ] || { _fail "hooks.json" "nenhum hook lido de plugins/cstk/hooks/hooks.json"; return 1; }
+  [ "$_real" = "$_decl" ] \
+    || { _fail "paridade" "hooks.json do plugin='$_real' x _HOOKS_PLUGIN_PROVIDED='$_decl'"; return 1; }
+  return 0
+}
+
 # O ponto mais perigoso da feature: settings.json e do operador.
 scenario_dedup_preserva_hooks_de_terceiros_e_demais_chaves() {
   if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
@@ -1216,6 +1299,33 @@ scenario_local_dedup_remove_classic_limpa_settings_json_preservando_terceiros() 
   [ -f "$_proj/.claude/settings.json.bak-pre-dedup" ] || { _fail "backup" "backup nao gravado"; return 1; }
   [ "$(_n_hooks_cstk "$_proj/.claude/settings.local.json")" = "3" ] \
     || { _fail "registro local" "esperado 2"; return 1; }
+  return 0
+}
+
+# --local sem --with-loose-usage nao registra o opt-in no arquivo local:
+# o registro dele em settings.json nao e duplicata e tem de ficar. Com
+# --with-loose-usage ele passa a existir nos dois e sai do settings.json.
+scenario_local_dedup_so_remove_o_que_o_arquivo_local_registra() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-local-dedup-loose"
+  _settings_com_loose_usage "$_proj/.claude/settings.json"
+
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat" --local --remove-classic
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  _s="$_proj/.claude/settings.json"
+  jq -e '[.. | .command? // empty] == ["\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-loose-usage.sh"]' "$_s" >/dev/null \
+    || { _fail "sem --with-loose-usage" "esperado so o loose-usage em settings.json: $(cat "$_s")"; return 1; }
+  assert_stderr_contains "posttooluse-loose-usage.sh mantido" || return 1
+
+  _proj2="$TMPDIR_TEST/proj-local-dedup-loose2"
+  _settings_com_loose_usage "$_proj2/.claude/settings.json"
+  _hooks_main_run install --project-path "$_proj2" --catalog "$_cat" --local --with-loose-usage --remove-classic
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit 2" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  [ "$(_n_hooks_cstk "$_proj2/.claude/settings.json")" = "0" ] \
+    || { _fail "com --with-loose-usage" "settings.json deveria ficar sem hooks 00c: $(cat "$_proj2/.claude/settings.json")"; return 1; }
+  grep -q 'posttooluse-loose-usage.sh' "$_proj2/.claude/settings.local.json" \
+    || { _fail "registro local" "loose-usage ausente do settings.local.json"; return 1; }
   return 0
 }
 

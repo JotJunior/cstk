@@ -5,6 +5,43 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.24.1] - 2026-12-05
+
+O dedup do `cstk hooks install` desligava a captura de consumo avulso: com
+o plugin habilitado, `--remove-classic` (ou o "sim" no prompt) tirava do
+`settings.json` também o registro do `posttooluse-loose-usage.sh`, que o
+plugin não fornece por desenho. A captura parava sem aviso.
+
+### Fixed
+
+- **O dedup remove só o que o vencedor também registra** (`cli/lib/hooks.sh`).
+  No dedup "plugin vence" saem os 3 hooks do `hooks.json` do plugin
+  (`pretooluse-bash-guard`, `posttooluse-tool-call-tick`,
+  `sessionstart-wakeup-check`) e o hook aposentado
+  `posttooluse-agent-usage`; o `posttooluse-loose-usage.sh` fica, com uma
+  linha informando o motivo. No dedup entre `settings.json` e
+  `settings.local.json` (`--local`), sai do outro arquivo só o que o
+  arquivo recém-escrito registra: `--local` sem `--with-loose-usage` também
+  apagava o opt-in do `settings.json`.
+- **Texto da remediação do `cstk doctor`, da ajuda de `cstk hooks` e dos
+  READMEs** descreve o que de fato é removido.
+
+### Notes
+
+- Correção no runtime (`cli/lib/`): vale depois de `cstk self-update`;
+  `cstk update` não toca essa parte.
+- Quem já rodou `--remove-classic` com a captura ligada recupera o registro
+  com o backup `.claude/settings.json.bak-pre-dedup` ou registrando de novo
+  o `posttooluse-loose-usage.sh` no `settings.json`. Sem o plugin,
+  `cstk hooks install --with-loose-usage` faz isso.
+
+### Tests
+
+- 4 cenários novos em `tests/cstk/test_hooks.sh` (opt-in mantido no dedup
+  do plugin; arquivo só com o opt-in fica intacto; lista de hooks do plugin
+  no código igual à do `plugins/cstk/hooks/hooks.json`; `--local` com e sem
+  `--with-loose-usage`). Os 4 falham com o código anterior.
+
 ## [10.24.0] - 2026-12-05
 
 Parar o orquestrador no meio de uma onda dava a etapa como concluída: o
@@ -9476,6 +9513,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.24.1]: https://github.com/JotJunior/cstk/releases/tag/v10.24.1
 [10.24.0]: https://github.com/JotJunior/cstk/releases/tag/v10.24.0
 [10.23.0]: https://github.com/JotJunior/cstk/releases/tag/v10.23.0
 [10.22.0]: https://github.com/JotJunior/cstk/releases/tag/v10.22.0
