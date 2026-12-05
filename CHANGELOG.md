@@ -5,6 +5,70 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.24.0] - 2026-12-05
+
+Parar o orquestrador no meio de uma onda dava a etapa como concluída: o
+command pai chamava o `reconcile-wave`, que fecha a onda avançando a fase,
+e a próxima onda era agendada em seguida. E fechar o terminal no meio da
+onda deixava o lock detido e a onda aberta, sem aviso na sessão seguinte e
+com o resume travado. Issue #258; o hook `Interrupt` proposto nela ficou de
+fora, pelo resultado do spike registrado na própria issue.
+
+### Added
+
+- **`state-ondas.sh close-interrupted --state-dir DIR --cause
+  operator-stop|session-lost [--tasks-md PATH]`.** Fecha a onda aberta SEM
+  avançar a fase: motivo `threshold_proxy_atingido`, `current_stage`
+  intacto e `next_instruction` mandando continuar a mesma etapa. Em
+  `execute-task`, `--tasks-md` registra antes as tasks já concluídas.
+  Idempotente (`noop (<status>)` sem onda aberta), nos dois backends. Emite
+  `DIAG|warning|wave-interrupted-closed`.
+- **`wakeup-check` responde `stalled (wave-open last-activity=<ISO>
+  idle-seconds=<N>)`.** Onda aberta cuja última tool call registrada (última
+  linha do sidecar `tool-call-ticks.log`) é mais antiga que
+  `--stall-seconds` (default 1800). Emite `DIAG|warning|wave-open-stalled`.
+  É indício, não prova: um comando longo em background produz o mesmo
+  sinal. Sem tool call registrada com horário a resposta continua
+  `ok (wave-open)`.
+- **Hook `sessionstart-wakeup-check.sh` avisa da onda aberta parada.** Bloco
+  separado do aviso de agendamento vencido, com a ressalva acima e o
+  comando de retomada.
+
+### Fixed
+
+- **Orquestrador parado pelo operador não avança mais a fase.** Nos 4
+  commands pai (`agente-00c`, `agente-00c-resume`, `feature-00c`,
+  `feature-00c-resume`), a notificação de tarefa com
+  `<status>killed</status>` leva ao `close-interrupted --cause
+  operator-stop` antes do gate de testes e do `reconcile-wave`, e nada é
+  agendado. Se o `close-interrupted` falhar, o `reconcile-wave` não é
+  chamado.
+- **`/agente-00c-resume` readquire lock órfão.** Ganhou o fallback
+  `state-lock.sh acquire --force` que o `/feature-00c-resume` já tinha.
+- **Resume com onda aberta deixa de travar sem saída.** Quando o `--force`
+  recusa com `lock-force-denied-wave-open`, os dois resumes consultam o
+  `wakeup-check`, perguntam ao operador e, com a confirmação, usam
+  `acquire --force-abandoned` + `close-interrupted --cause session-lost`;
+  a próxima onda continua a mesma etapa.
+
+### Notes
+
+- O `stalled` depende do hook `posttooluse-tool-call-tick.sh` estar
+  registrado no projeto: é ele que grava o horário de cada tool call.
+- Observado no Claude Code 2.1.337 e 2.1.334: o subagente roda em segundo
+  plano, e Esc com o command pai ocioso não dispara evento nem para o
+  subagente. Para parar a onda, selecione o subagente na lista de agentes
+  e aperte `x`.
+
+### Tests
+
+- 8 cenários novos em `tests/test_state-ondas.sh` (`stalled`,
+  `close-interrupted` nos dois backends, idempotência, `reconcile-wave`
+  no-op depois dele, retomada com lock órfão e onda aberta), 3 em
+  `tests/test_sessionstart-wakeup-check.sh` e
+  `tests/test_command-interrupted-wave.sh` (4 cenários sobre a prosa dos 4
+  commands pai).
+
 ## [10.23.0] - 2026-12-04
 
 Em execução 00c nada conferia se o commit do orquestrador levava um segredo
@@ -9412,6 +9476,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.24.0]: https://github.com/JotJunior/cstk/releases/tag/v10.24.0
 [10.23.0]: https://github.com/JotJunior/cstk/releases/tag/v10.23.0
 [10.22.0]: https://github.com/JotJunior/cstk/releases/tag/v10.22.0
 [10.21.1]: https://github.com/JotJunior/cstk/releases/tag/v10.21.1
