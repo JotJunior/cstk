@@ -389,6 +389,16 @@ _is_internal_test() {
       # fonte sumir, volta a ser orfao real.
       [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
       return 1 ;;
+    test_eval-headless-exit.sh)
+      # Exercita tests/eval/eval_noninteractive-tier.sh com um `claude` falso
+      # (issue #267). Existence-guarded ao eval.
+      [ -f "$REPO_ROOT/tests/eval/eval_noninteractive-tier.sh" ] && return 0
+      return 1 ;;
+    test_skill-background-frontmatter.sh)
+      # Assert textual no frontmatter das skills interativas (issue #268:
+      # background: false). Existence-guarded a uma das skills checadas.
+      [ -f "$REPO_ROOT/plugins/cstk/skills/clarify/SKILL.md" ] && return 0
+      return 1 ;;
     test_command-wave-summary.sh)
       # Smoke textual sobre os 4 commands de spawn/resume (integracao do
       # resumo deterministico de fechamento de onda, FASE 6 de

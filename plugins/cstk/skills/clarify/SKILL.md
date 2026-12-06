@@ -2,6 +2,7 @@
 name: clarify
 description: 'Refine an existing spec via structured Q&A (max 5). Triggers: "clarify", "clarificar spec", "resolver ambiguidades", "refinar spec". Operates on existing spec.md; use specify to create one.'
 argument-hint: "[caminho para spec ou feature name]"
+background: false
 allowed-tools:
   - Read
   - Write

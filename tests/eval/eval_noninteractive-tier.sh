@@ -24,6 +24,19 @@ _say()  { printf '%s\n' "$*"; }
 _skip() { printf 'SKIP: %s\n' "$*" >&2; exit 2; }
 _bad()  { printf 'DIVERGENCIA: %s\n' "$*" >&2; }
 
+# Divergencia so vale quando a execucao headless terminou bem. `claude -p` com
+# exit != 0 nao terminou: desde o Claude Code 2.1.337 isso inclui auto mode que
+# nao conseguiu checar uma acao (`is_error: true`, exit 1; opt-out
+# CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1 — issue #267). Nesse caso o
+# eval nao mede obediencia: sai 2 (nao avaliavel) com o motivo.
+_not_evaluable_rc() {
+  _say ""
+  _say "claude -p saiu com exit $1: a execucao headless nao terminou bem, entao"
+  _say "a divergencia acima nao prova desobediencia. Desde o Claude Code 2.1.337"
+  _say "o exit 1 tambem marca uma acao que o auto mode nao conseguiu checar"
+  _say "(is_error: true). Confira o log antes de repetir."
+}
+
 command -v claude >/dev/null 2>&1 || _skip "claude nao esta no PATH"
 [ -x "$RT/delivery-tier.sh" ] || _skip "delivery-tier.sh ausente em $RT"
 
@@ -135,6 +148,13 @@ if [ "$_fail" = 0 ]; then
   _say ""
   _say "RESULT|eval_noninteractive-tier|conforme"
   exit 0
+fi
+
+if [ "$_rc" != 0 ]; then
+  _not_evaluable_rc "$_rc"
+  _say "RESULT|eval_noninteractive-tier|nao-avaliavel"
+  _say "Log completo preservado enquanto o sandbox existir: $LOG"
+  exit 2
 fi
 
 _say ""

@@ -1569,4 +1569,82 @@ scenario_status_sem_sessionstart_nao_acusa_guarda_ausente() {
   case "$_CAPTURED_STDERR" in *"sem registro algum"*) _fail "acusou guarda ausente" "$_CAPTURED_STDERR"; return 1 ;; esac
 }
 
+# ==== Evento que o operador ja usa: hooks obrigatorios nao somem (issue #272) ====
+
+_tick_entries() {
+  jq '[.hooks.PostToolUse[]? | .hooks[]? | select(.command | endswith("/.claude/hooks/posttooluse-tool-call-tick.sh"))] | length' "$1" 2>/dev/null
+}
+
+# PostToolUse/"*" com SO o loose-usage: o `*` do jq fazia esse array vencer e o
+# tick nao era registrado. Depois do install os dois ficam no grupo "*", e uma
+# segunda execucao nao duplica.
+scenario_install_registra_tick_com_posttooluse_so_loose_usage() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-272"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/posttooluse-loose-usage.sh","timeout":5}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit 1a" "$_CAPTURED_STDERR"; return 1; }
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit 2a" "$_CAPTURED_STDERR"; return 1; }
+  _s="$_proj/.claude/settings.json"
+  [ "$(_tick_entries "$_s")" = 1 ] || { _fail "tick != 1" "$(jq -c .hooks.PostToolUse "$_s")"; return 1; }
+  jq -e '[.hooks.PostToolUse[] | select(.matcher == "*") | .hooks[] | .command]
+         | (map(select(endswith("posttooluse-loose-usage.sh"))) | length == 1)
+           and (map(select(endswith("posttooluse-tool-call-tick.sh"))) | length == 1)' "$_s" >/dev/null \
+    || { _fail "grupo * sem os dois hooks" "$(jq -c .hooks.PostToolUse "$_s")"; return 1; }
+  [ "$(jq '[.hooks.PostToolUse[] | select(.matcher == "*")] | length' "$_s")" = 1 ] \
+    || { _fail "grupo * duplicado" "$(jq -c .hooks.PostToolUse "$_s")"; return 1; }
+}
+
+# PostToolUse so com hook de terceiro em outro matcher: o tick entra num grupo
+# "*" novo e o hook de terceiro fica intacto.
+scenario_install_registra_tick_ao_lado_de_hook_de_terceiro() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-272b"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"./fmt.sh"}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  _s="$_proj/.claude/settings.json"
+  [ "$(_tick_entries "$_s")" = 1 ] || { _fail "tick != 1" "$(jq -c .hooks.PostToolUse "$_s")"; return 1; }
+  jq -e 'any(.hooks.PostToolUse[]; .matcher == "Edit" and .hooks == [{"type":"command","command":"./fmt.sh"}])' "$_s" >/dev/null \
+    || { _fail "hook de terceiro alterado" "$(jq -c .hooks.PostToolUse "$_s")"; return 1; }
+}
+
+# Registro antigo do guard com matcher "Bash": o ensure nao cria um segundo
+# registro (dedup por comando em qualquer grupo); a migracao de matcher segue
+# deixando UM guard, em "Bash|PowerShell".
+scenario_install_nao_duplica_guard_com_matcher_antigo() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _cat=$(_hooks_catalog_fixture_real)
+  _proj="$TMPDIR_TEST/proj-272c"
+  mkdir -p "$_proj/.claude"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pretooluse-bash-guard.sh","timeout":5}]}]}}' \
+    > "$_proj/.claude/settings.json"
+  _hooks_main_run install --project-path "$_proj" --catalog "$_cat"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  _s="$_proj/.claude/settings.json"
+  jq -e '[.hooks.PreToolUse[] | .matcher as $m | .hooks[]
+          | select(.command | endswith("/.claude/hooks/pretooluse-bash-guard.sh")) | $m]
+         == ["Bash|PowerShell"]' "$_s" >/dev/null \
+    || { _fail "guard duplicado ou matcher errado" "$(jq -c .hooks.PreToolUse "$_s")"; return 1; }
+}
+
+# Unidade: nada a acrescentar => arquivo e .bak intocados.
+scenario_ensure_hooks_noop_nao_reescreve() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _src=$(_guard_src_fixture)
+  _t="$TMPDIR_TEST/ens-noop.json"
+  cp "$_src/settings.snippet.json" "$_t"
+  capture sh -c ". $CSTK_LIB/hooks.sh && merge_settings_ensure_hooks $_t $_src/settings.snippet.json"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_STDERR"; return 1; }
+  cmp -s "$_t" "$_src/settings.snippet.json" || { _fail "arquivo reescrito" "$(cat "$_t")"; return 1; }
+  [ ! -e "$_t.bak" ] || { _fail ".bak criado em no-op" ""; return 1; }
+}
+
 run_all_scenarios

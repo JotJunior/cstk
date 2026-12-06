@@ -31,6 +31,11 @@
 #                                         no array .hooks.PostToolUse[]
 #                                         ja populado pelo merge_settings
 #                                         base (loose-usage-capture task 3.3).
+#   merge_settings_ensure_hooks <target> <source> [no_backup]
+#                                       — append idempotente (NAO jq '*')
+#                                         de todo hook do source que falta
+#                                         em evento ja existente no target
+#                                         (issues #253/#272).
 #   apply_guard_hooks <src_dir> <dest_claude_root> <dry_run> [with_loose_usage] [settings_basename] [with_skill_shell]
 #                                       — provisiona o hook PreToolUse/Bash
 #                                         de enforced-guards (US1): copia
@@ -255,6 +260,82 @@ merge_settings_append_hook() {
     rm -f -- "$_hooks_tmp"
     return 1
   fi
+  return 0
+}
+
+# merge_settings_ensure_hooks TARGET SOURCE [NO_BACKUP]
+#
+# Garante que TODO hook de TODO evento de SOURCE.hooks esteja registrado em
+# TARGET (issue #272). Roda depois do merge_settings base: o `*` do jq faz o
+# array de um evento que o operador ja usa vencer POR INTEIRO, e os hooks do
+# cstk daquele evento sumiam calados (caso real: PostToolUse/"*" so com o
+# loose-usage descartava o posttooluse-tool-call-tick.sh). Para cada hook do
+# SOURCE: se o `.command` ja aparece em QUALQUER grupo do evento, nada muda
+# (idempotente; nao duplica um registro com matcher antigo, que
+# _widen_guard_matcher_in migra depois); senao appenda o objeto inteiro no
+# grupo de mesmo matcher, ou cria o grupo. Target inexistente: no-op (o
+# merge base ja o criou a partir do source). NO_BACKUP=1: nao regrava .bak
+# (mesma regra de merge_settings_append_hook).
+merge_settings_ensure_hooks() {
+  if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    log_error "hooks: merge_settings_ensure_hooks espera 2 ou 3 argumentos (target, source, [no_backup])"
+    return 2
+  fi
+  _hooks_target=$1
+  _hooks_source=$2
+  _hooks_nobak=${3:-0}
+
+  if ! detect_jq; then
+    log_error "hooks: merge_settings_ensure_hooks exige jq (carve-out 1.1.0); use print_paste_block como fallback"
+    return 1
+  fi
+  if [ ! -f "$_hooks_source" ]; then
+    log_error "hooks: source JSON nao encontrado: $_hooks_source"
+    return 1
+  fi
+  [ -f "$_hooks_target" ] || return 0
+
+  _hooks_filter='
+    def addhook($ev; $m; $h):
+      (.hooks[$ev] // []) as $groups
+      | if any($groups[]?; any(.hooks[]?; .command == $h.command)) then .
+        elif any($groups[]?; (.matcher // null) == $m) then
+          .hooks[$ev] = ($groups | map(
+            if (.matcher // null) == $m then .hooks = ((.hooks // []) + [$h]) else . end))
+        else
+          .hooks[$ev] = ($groups + [(if $m == null then {} else {matcher: $m} end) + {hooks: [$h]}])
+        end;
+    reduce ($src[0].hooks // {} | to_entries[]
+            | .key as $ev | .value[]? | (.matcher // null) as $m
+            | .hooks[]? | select((.command | type) == "string")
+            | {ev: $ev, m: $m, h: .}) as $x
+      (.; addhook($x.ev; $x.m; $x.h))'
+
+  # Nada a acrescentar: nao reescreve o arquivo (nem o .bak).
+  if jq -e --slurpfile src "$_hooks_source" "($_hooks_filter) == ." -- "$_hooks_target" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  _hooks_target_dir=$(dirname -- "$_hooks_target")
+  if [ "$_hooks_nobak" != 1 ] && ! cp -- "$_hooks_target" "${_hooks_target}.bak"; then
+    log_error "hooks: backup de $_hooks_target falhou — abortando sem merge"
+    return 1
+  fi
+  _hooks_tmp=$(mktemp -- "${_hooks_target_dir}/.cstk-merge.XXXXXX") || {
+    log_error "hooks: mktemp em $_hooks_target_dir falhou"
+    return 1
+  }
+  if ! jq --slurpfile src "$_hooks_source" "$_hooks_filter" -- "$_hooks_target" > "$_hooks_tmp" 2>/dev/null; then
+    log_error "hooks: jq ensure falhou (JSON invalido em source ou target?)"
+    rm -f -- "$_hooks_tmp"
+    return 1
+  fi
+  if ! mv -f -- "$_hooks_tmp" "$_hooks_target"; then
+    log_error "hooks: mv atomico falhou para $_hooks_target"
+    rm -f -- "$_hooks_tmp"
+    return 1
+  fi
+  log_info "hooks: hooks obrigatorios ausentes acrescentados em $_hooks_target"
   return 0
 }
 
@@ -644,14 +725,15 @@ apply_guard_hooks() {
     log_info "hooks: settings.snippet.json ausente em $_agh_src — so hook copiado"
   fi
 
-  # SessionStart (issue #253): o merge base acima so ADICIONA a chave quando
-  # o projeto ainda nao tem hooks SessionStart; se o operador ja usa o
-  # evento, o `*` do jq faz o array dele vencer e o nosso some calado. O
-  # append idempotente cobre os dois casos (e no-op quando ja registrado).
-  if [ "$_agh_state" = "merged" ] \
-     && jq -e '.hooks.SessionStart[0].hooks[0].command' -- "$_agh_snippet" >/dev/null 2>&1; then
-    merge_settings_append_hook "$_agh_settings_dst" "$_agh_snippet" SessionStart "$_agh_nobak" \
-      || log_warn "hooks: registro do SessionStart (aviso de onda perdida) falhou (demais hooks intactos)"
+  # Eventos que o operador ja usa (issues #253 e #272): o merge base acima so
+  # ADICIONA a chave do evento quando o projeto ainda nao a tem; se ela ja
+  # existe, o `*` do jq faz o array dele vencer e os hooks do cstk daquele
+  # evento somem calados (SessionStart de um time; PostToolUse/"*" so com o
+  # loose-usage, que descartava o tick). O ensure acrescenta cada hook do
+  # snippet que falta, idempotente por comando (no-op quando ja registrado).
+  if [ "$_agh_state" = "merged" ]; then
+    merge_settings_ensure_hooks "$_agh_settings_dst" "$_agh_snippet" "$_agh_nobak" \
+      || log_warn "hooks: registro de hooks obrigatorios em evento ja existente falhou (merge base intacto)"
   fi
 
   # Merge do snippet OPT-IN: OBRIGATORIAMENTE depois do merge base acima.

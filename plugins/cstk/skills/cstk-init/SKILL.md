@@ -2,6 +2,7 @@
 name: cstk-init
 description: 'Adopt the cstk in an EXISTING project: inventory what the project already has, create or review docs/briefing.md and docs/constitution.md in the current format (asking only what the project does not answer), and, if the operator accepts, recognize and register the existing features as reconstructed specs. Every concrete fact cites its source or is marked pending. Triggers: "cstk-init", "adotar o cstk neste projeto", "criar briefing e constitution a partir do codigo existente", "adopt cstk in an existing project", "atualizar projeto de versao anterior do cstk". Skip for a brand-new project (use briefing), for governance principles alone (use constitution) or when features are already registered and only their docs went stale (use reconcile-docs).'
 argument-hint: "[<caminho-do-projeto>] [--non-interactive]"
+background: false
 allowed-tools:
   - Read
   - Glob

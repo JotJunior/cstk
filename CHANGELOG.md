@@ -5,6 +5,48 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.29.0] - 2026-12-06
+
+Três issues abertas a partir do Claude Code 2.1.337 e do provisionamento de
+hooks. O `cstk hooks install` deixa de perder hook obrigatório quando o
+projeto já usa o evento, as skills que conversam com o operador ficam na
+conversa e os evals headless param de tratar um `claude -p` que não terminou
+bem como divergência.
+
+### Fixed
+
+- **`cstk hooks install` não registrava o `posttooluse-tool-call-tick.sh`
+  quando o `settings.json` já tinha `PostToolUse`** (issue #272). O merge base
+  usa `jq '.[0] * .[1]'`, que substitui arrays inteiros; um grupo
+  `PostToolUse`/`*` só com o loose-usage descartava o tick. A nova
+  `merge_settings_ensure_hooks` (`cli/lib/hooks.sh`) acrescenta, depois do
+  merge, cada hook do snippet base que falta, sem duplicar comando já
+  registrado em qualquer grupo do evento. Substitui o tratamento que existia
+  só para o `SessionStart` (issue #253). Quatro cenários novos em
+  `tests/cstk/test_hooks.sh`.
+
+### Added
+
+- **`background: false` nas skills interativas** (issue #268): `clarify`,
+  `briefing`, `constitution` e `cstk-init`. Desde o Claude Code 2.1.337 uma
+  skill em execução pode ir para segundo plano no Desktop, na nuvem e no
+  Remote Control, onde as perguntas ao operador deixariam de aparecer.
+  `create-tasks` e `e2e-integration-flow` ficam como estão. Travado por
+  `tests/test_skill-background-frontmatter.sh`.
+
+### Changed
+
+- **Evals headless e o exit 1 do `claude -p`** (issue #267): desde o Claude
+  Code 2.1.337, `claude -p` sai com `is_error: true` e exit 1 quando o auto
+  mode não conseguiu checar uma ação. `eval_noninteractive-tier.sh` e
+  `eval_roadmap-wave-frontier.sh` passam a reportar asserção falhando com
+  exit diferente de 0 como `nao-avaliavel` (exit 2), não como divergência.
+  Coberto por `tests/test_eval-headless-exit.sh` com um `claude` falso.
+- **Documentação**: "Known limitations" de `docs/agente-00c.md` (e versão
+  pt-BR) descreve o exit 1, o opt-out
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` e por que mantê-lo
+  desligado; o status da execução se lê no state, não no exit.
+
 ## [10.28.0] - 2026-12-06
 
 Nova skill `cstk-index`: gera `docs/README.md`, o índice navegável do projeto.
@@ -9699,6 +9741,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.29.0]: https://github.com/JotJunior/cstk/releases/tag/v10.29.0
 [10.28.0]: https://github.com/JotJunior/cstk/releases/tag/v10.28.0
 [10.27.0]: https://github.com/JotJunior/cstk/releases/tag/v10.27.0
 [10.26.0]: https://github.com/JotJunior/cstk/releases/tag/v10.26.0
