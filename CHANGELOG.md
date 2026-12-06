@@ -5,6 +5,45 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.27.0] - 2026-12-06
+
+A `owasp-security` passa a ter regra própria para achados de dependências,
+CI e release. Uma dependência com versão flutuante ou com advisory publicado
+deixa de ser achado só por existir: o relato precisa mostrar o caminho até o
+risco. Serve de critério para a checagem de dependências pedida na issue
+#257, que ainda não existe.
+
+### Added
+
+- **Subseção `Dependencies, CI and release`** na seção de relato de achados
+  da `owasp-security`, adaptada do `SUPPLY-CHAIN-AND-RELEASE.md` da skill
+  `security-audit` da Cloudflare (MIT, commit `c1c8a8c`):
+  - dependência não é achado sozinha: é preciso mostrar quem influencia a
+    versão resolvida, que build ou runtime a consome e que barreira se segue;
+    sem esse caminho, é nota de reforço. Uma checagem de dependências relata
+    o caminho, não uma linha por advisory;
+  - integridade conferida em cada passagem, do código-fonte ao consumidor da
+    atualização;
+  - configuração de CI é código de autorização; permissão sobrando sozinha é
+    nota de reforço;
+  - checksum baixado do mesmo lugar que o artefato não é verificação
+    independente: pega download corrompido, não release adulterada;
+  - proteção de branch, runner, registry, serviço de assinatura e promoção
+    para produção ficam como `needs_validation` quando não estão no
+    repositório.
+- **Ponteiro na CICD-SEC-3** de `references/api-cicd.md` para a regra.
+
+### Changed
+
+- `THIRD-PARTY-NOTICES.md` e `THIRD-PARTY-NOTICES.pt-BR.md`: a atribuição à
+  Cloudflare cobre também as regras de dependências, CI e release.
+
+### Tests
+
+- `tests/test_owasp-security-verdicts.sh`: cenário novo
+  `scenario_regras_de_dependencias_ci_e_release` (subseção, as cinco regras e
+  o ponteiro na `api-cicd.md`).
+
 ## [10.26.0] - 2026-12-05
 
 Um achado `critical`/`high` do gate `owasp-security` bloqueava a etapa
@@ -9630,6 +9669,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.27.0]: https://github.com/JotJunior/cstk/releases/tag/v10.27.0
 [10.26.0]: https://github.com/JotJunior/cstk/releases/tag/v10.26.0
 [10.25.1]: https://github.com/JotJunior/cstk/releases/tag/v10.25.1
 [10.25.0]: https://github.com/JotJunior/cstk/releases/tag/v10.25.0
