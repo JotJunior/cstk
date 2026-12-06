@@ -4,6 +4,7 @@ Sync Impact Report
 - Version: 1.0.0 → 1.1.0  [MINOR: optional-deps carve-out]
 - Version: 1.1.0 → 1.2.0  [MINOR: novo Principio VI — Veracidade de Dados / Zero Fabricacao]
 - Version: 1.2.0 → 1.3.0  [MINOR: mandatory-dep carve-out — camada de estado transacional (sqlite3; regulariza jq)]
+- Version: 1.3.0 → 1.3.1  [PATCH: caminho do briefing no preambulo atualizado para docs/briefing.md]
 - Bump rationale: constituicao inexistente antes; criacao inicial versao 1.0.0.
   Amendment 1.1.0 adiciona subsecao no Principio II disciplinando "deps opcionais
   com fallback graceful" em tres condicoes cumulativas; nota complementar no
@@ -21,6 +22,9 @@ Sync Impact Report
   scripts do runtime encerram com exit 1 quando ausente). Quatro condicoes
   cumulativas (confinamento de camada, fail-fast diagnostico, consumidores
   derivados degradam gracioso, declaracao na spec/plan da feature).
+  Patch 1.3.1 so corrige o caminho do briefing citado no preambulo: o arquivo
+  saiu de docs/01-briefing-discovery/ para docs/briefing.md. Nenhum principio
+  muda.
 - Principios criados (1.0.0):
   I.   SDD como regra recursiva (NON-NEGOTIABLE)
   II.  POSIX sh puro para scripts (NON-NEGOTIABLE)
@@ -50,7 +54,7 @@ Sync Impact Report
 # Claude Code Toolkit Constitution
 
 Principios imutaveis que governam todas as decisoes de arquitetura, qualidade e processo
-deste toolkit. Derivados do briefing em `docs/01-briefing-discovery/briefing.md` e
+deste toolkit. Derivados do briefing em `docs/briefing.md` e
 ratificados pelo autor/mantenedor. Violacoes sao bloqueantes em `/plan` e `/analyze`.
 
 ## Core Principles
@@ -344,4 +348,4 @@ Quando principios entram em tensao, a ordem de desempate e:
 - Datas em ISO YYYY-MM-DD.
 - Versao inicial 1.0.0 — qualquer amendment futuro muda este rodape.
 
-**Version**: 1.3.0 | **Ratified**: 2026-04-20 | **Last Amended**: 2026-07-30
+**Version**: 1.3.1 | **Ratified**: 2026-04-20 | **Last Amended**: 2026-12-06
