@@ -382,6 +382,13 @@ _is_internal_test() {
       # ser orfao real.
       [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
       return 1 ;;
+    test_command-cstk-index-hook.sh)
+      # Smoke textual sobre os 4 commands pai (regeneracao automatica de
+      # docs/README.md, feature cstk-index FASE 6). Assert no .md, nao em um
+      # unico script — existence-guarded ao command portador da secao. Se a
+      # fonte sumir, volta a ser orfao real.
+      [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
+      return 1 ;;
     test_command-wave-summary.sh)
       # Smoke textual sobre os 4 commands de spawn/resume (integracao do
       # resumo deterministico de fechamento de onda, FASE 6 de
@@ -686,6 +693,7 @@ _is_slow_test() {
     test_update.sh|test_update-extra-kinds.sh)   return 0 ;;  # ~5s, ~6s (manifest/doctor)
     test_model_selector_corpus.sh)               return 0 ;;  # ~5s (corpus 45 entradas)
     test_pretooluse-bash-guard.sh)               return 0 ;;  # ~7s (gate de latencia N=20+warmup, hooks-db-parity FASE 6)
+    test_cstk-index.sh)                          return 0 ;;  # ~21s (42 scenarios + copia do portfolio real, cstk-index 4.5)
     *) return 1 ;;
   esac
 }

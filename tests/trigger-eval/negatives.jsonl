@@ -15,3 +15,7 @@
 {"query": "corrige o erro de digitacao no titulo do README.md", "expect": "none"}
 {"query": "traduz o spec.md dessa feature para ingles sem mudar o conteudo", "expect": "none"}
 {"query": "escreve um docstring para a funcao parse_args nesse arquivo", "expect": "none"}
+{"query": "mostra o status global do portfolio de features e sugere o que arquivar ou priorizar", "expect": "none"}
+{"query": "monta uma apresentacao em slides contando a historia do projeto para a diretoria", "expect": "none"}
+{"query": "a documentacao da feature ficou desatualizada em relacao ao codigo, atualiza a spec e o plan", "expect": "none"}
+{"query": "adotar o cstk neste projeto antigo que nao tem briefing nem constitution", "expect": "none"}

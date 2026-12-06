@@ -55,6 +55,11 @@ sdd:model-selector
 # Depende das irmas do sdd (briefing, constitution, specify, plan, checklist,
 # agente-00c-runtime), por isso fica so no sdd e nao no complementary.
 sdd:cstk-init
+# Indice navegavel de docs/ (docs/README.md): os 4 commands pai dos orquestradores
+# regeneram o indice ao fim bem-sucedido da execucao (best-effort); a skill precisa
+# estar no perfil default para o hook nao ficar orfao. Depende da agente-00c-runtime
+# (secrets-filter.sh), tambem no sdd.
+sdd:cstk-index
 
 # Skills complementares (uso pontual, sem sequencia)
 complementary:advisor
@@ -69,6 +74,8 @@ complementary:validate-docs-rendered
 complementary:converge
 # Sentido inverso da converge: a documentacao da feature segue o codigo.
 complementary:reconcile-docs
+# Uso standalone (/cstk-index) — mesma razao do sdd:cstk-index acima.
+complementary:cstk-index
 # Mesma razao do sdd:agente-00c-runtime / sdd:model-selector acima.
 complementary:agente-00c-runtime
 complementary:model-selector

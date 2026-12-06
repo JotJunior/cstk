@@ -1445,6 +1445,51 @@ Regras duras (contract §6):
 - `git add` + `git commit -m "feature-00c init: $SHORT"` (commit local
   do estado inicial; alinha com auditoria — sem `git push`).
 
+### 6.bis Regeneracao automatica do indice docs/README.md (cstk-index, best-effort)
+
+Best-effort, roda APOS o Cleanup/liberacao do lock e ANTES da apresentacao final ao
+operador. So o command pai observa o terminal da execucao inteira — este passo roda no
+maximo UMA vez por execucao `/agente-00c` (nunca por feature interna) e uma vez por
+`/feature-00c` (invariantes H1-H3 de `docs/specs/cstk-index/contracts/orchestrator-hook.md`).
+
+Dispara SOMENTE com `.execution.status` = `concluida` E `.execution.termination_reason` em
+{`concluido`, `concluido_roadmap`} (lidos do state real via `state-rw.sh get`); qualquer outro
+valor — `abortada`, `aguardando_humano`, `em_andamento`, leitura falha — NAO dispara e NAO
+imprime nada. O script e resolvido na ordem projeto (`<projeto-alvo>/.claude/skills/cstk-index/`),
+plugin (`${CLAUDE_PLUGIN_ROOT}/skills/cstk-index/`), global (`~/.claude/skills/cstk-index/`):
+
+```bash
+_ci_status=$(state-rw.sh get --state-dir <SD> --field '.execution.status' 2>/dev/null) || _ci_status=""
+_ci_reason=$(state-rw.sh get --state-dir <SD> --field '.execution.termination_reason' 2>/dev/null) || _ci_reason=""
+CI_OUT=""
+case "$_ci_status:$_ci_reason" in
+  concluida:concluido|concluida:concluido_roadmap)
+    _ci_root=$(state-rw.sh get --state-dir <SD> --field '.execution.target_project_path' 2>/dev/null) || _ci_root=""
+    _ci_script=""
+    for _ci_d in "$_ci_root/.claude/skills/cstk-index" "${CLAUDE_PLUGIN_ROOT:-/nonexistent}/skills/cstk-index" "$HOME/.claude/skills/cstk-index"; do
+      if [ -f "$_ci_d/scripts/cstk-index.sh" ]; then _ci_script="$_ci_d/scripts/cstk-index.sh"; break; fi
+    done
+    if [ -z "$_ci_root" ]; then
+      CI_OUT="cstk-index: indice nao regenerado (target_project_path indisponivel)"
+    elif [ -z "$_ci_script" ]; then
+      CI_OUT="cstk-index: indice nao regenerado (skill cstk-index nao instalada)"
+    else
+      _ci_raw=$(sh "$_ci_script" generate --root "$_ci_root" --quiet 2>&1) && _ci_rc=0 || _ci_rc=$?
+      if [ "$_ci_rc" = 0 ]; then
+        CI_OUT=$(printf '%s\n' "$_ci_raw" | tail -n 1)
+      else
+        CI_OUT="cstk-index: indice nao regenerado (exit $_ci_rc): $(printf '%s\n' "$_ci_raw" | head -n 1)"
+      fi
+    fi
+    ;;
+esac
+```
+
+Anexe `$CI_OUT` (quando nao vazio) verbatim ao final do sumario apresentado ao operador. Regras
+duras: o passo NUNCA propaga o exit do gerador, NUNCA altera `.execution.*`, o desfecho nem o
+agendamento (falha vira apenas a linha visivel acima + log) e NUNCA cria commit — a alteracao de
+`docs/README.md` fica no working tree para o operador revisar (FR-022).
+
 ## Exit codes (cli-invocation.md)
 
 | Exit | Significado |

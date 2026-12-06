@@ -18,7 +18,9 @@ Spec-Driven Development.
   `review-task`). `analyze` tambem faz parte do perfil, mas como cross-check
   read-only lateral (nao etapa sequencial). Tambem traz `cstk-init`, a porta
   de entrada para adotar o cstk num projeto que JA existe (inventaria o
-  projeto e cria ou revisa `docs/briefing.md` e `docs/constitution.md`).
+  projeto e cria ou revisa `docs/briefing.md` e `docs/constitution.md`) e
+  `cstk-index`, que gera o indice navegavel `docs/README.md` (os
+  orquestradores o regeneram ao fim de cada execucao bem-sucedida).
   Default global, suficiente para 80% dos casos.
 - **`complementary`** — voce ja tem o `sdd` instalado e quer skills
   ortogonais (`advisor`, `bugfix`, `owasp-security`, `apply-insights`,
