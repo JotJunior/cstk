@@ -28,9 +28,10 @@ set -eu
 LC_ALL=C
 export LC_ALL
 
-# Headings aceitos para o resumo de feature (FR-003): comparacao EXATA, sem
-# sinonimos (decisao do operador dec-026). Tudo o mais exibe `resumo indisponivel`.
-SUMMARY_HEADINGS='Contexto|Visao geral|Visão geral|Overview'
+# Resumo de feature (FR-003, revisao 2026-12-06): o titulo H1 da spec mais o
+# titulo da primeira User Story, os dois escritos na propria spec e descrevendo
+# o que a feature entrega. A secao de contexto descreve o estado ANTERIOR a
+# implementacao ("Hoje o sistema tem tres papeis") e deixou de ser fonte.
 SUMMARY_MAX=200
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -47,7 +48,7 @@ Uso:
 
 Gera ou verifica DIR/docs/README.md (indice de features e catalogo do toolkit).
 Escreve somente em DIR/docs/README.md; regioes geradas ficam entre marcadores
-`<!-- cstk-index:begin|end summary|features|catalog -->`.
+`<!-- cstk-index:begin|end summary|guide|features|catalog -->`.
 
 Exit: 0 ok | 1 erro de E/S, symlink ou filtro de segredos | 2 uso incorreto |
       3 (check) desatualizado | 4 marcadores inconsistentes.
@@ -137,16 +138,15 @@ read_regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
 real_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
 
 # --------------------------------------------------------- extratores (awk)
-# Resumo (FR-003). $1 = arquivo; $2 = feature|capability. Saida: texto em uma
-# linha (vazio quando nao ha paragrafo utilizavel). Conteudo tratado como dado.
+# Resumo de capacidade viva: primeiro paragrafo de prosa. $1 = arquivo. Saida:
+# texto em uma linha (vazio quando nao ha paragrafo utilizavel). Conteudo
+# tratado como dado.
 extract_summary() {
-  awk -v heads="$SUMMARY_HEADINGS" -v mode="$2" '
-  BEGIN { n = split(heads, H, "|"); infence = 0; incomment = 0; inlist = 0
-          sect = ""; para = ""; done_cap = 0 }
-  function flush(   key) {
+  awk '
+  BEGIN { infence = 0; incomment = 0; inlist = 0; para = ""; done_cap = 0 }
+  function flush() {
     if (para == "") return
-    if (mode == "capability") { if (!done_cap) { cap = para; done_cap = 1 } }
-    else if (sect != "" && !(sect in got)) got[sect] = para
+    if (!done_cap) { cap = para; done_cap = 1 }
     para = ""
   }
   {
@@ -157,15 +157,7 @@ extract_summary() {
     if (incomment) { if (line ~ /-->/) incomment = 0; next }
     if (line ~ /^[[:space:]]*<!--/) { flush(); if (line !~ /-->/) incomment = 1; next }
     if (line ~ /^[[:space:]]*$/) { flush(); inlist = 0; next }
-    if (line ~ /^#+[[:space:]]/ || line ~ /^#+$/) {
-      flush(); inlist = 0
-      if (line ~ /^##[[:space:]]/ && line !~ /^###/) {
-        h = line; sub(/^##[[:space:]]+/, "", h); sub(/[[:space:]]+$/, "", h)
-        sect = ""
-        for (i = 1; i <= n; i++) if (h == H[i]) { sect = h; prio[h] = i }
-      } else if (line ~ /^#[[:space:]]/) { sect = "" }
-      next
-    }
+    if (line ~ /^#+[[:space:]]/ || line ~ /^#+$/) { flush(); inlist = 0; next }
     if (line ~ /^>/) { flush(); next }
     if (line ~ /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/) { flush(); inlist = 1; next }
     if (line ~ /^[[:space:]]*\|/) { flush(); next }
@@ -177,14 +169,45 @@ extract_summary() {
     t = line; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
     para = (para == "" ? t : para " " t)
   }
+  END { flush(); print cap }' "$1" | tr '\t\r' '  ' | awk "$AWK_LIB"'{ print normalize_text($0) }'
+}
+
+# Resumo de feature (FR-003). $1 = spec.md; $2 = nome da pasta. Saida:
+# "<titulo> — <primeira User Story>", so um dos dois quando o outro falta, ou
+# vazio. Titulo = 1o H1 sem o prefixo de template ("Feature Specification:");
+# titulo igual ao nome da pasta nao informa nada e e descartado. User Story =
+# 1o heading "User Story N - <texto>" sem o numero e sem "(Priority: ...)".
+extract_feature_summary() {
+  awk -v dir="$2" '
+  function norm(t) { t = tolower(t); gsub(/[-_`]/, " ", t); gsub(/[[:space:]]+/, " ", t); gsub(/^ | $/, "", t); return t }
+  BEGIN { infence = 0; incomment = 0; title = ""; us = ""; got_t = 0; got_u = 0 }
+  {
+    line = $0
+    sub(/\r$/, "", line)
+    if (infence) { if (line ~ /^(```|~~~)/) infence = 0; next }
+    if (line ~ /^(```|~~~)/) { infence = 1; next }
+    if (incomment) { if (line ~ /-->/) incomment = 0; next }
+    if (line ~ /^[[:space:]]*<!--/) { if (line !~ /-->/) incomment = 1; next }
+    if (!got_t && line ~ /^#[[:space:]]/) {
+      t = line; sub(/^#[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
+      lt = tolower(t)
+      if (match(lt, /^(feature specification|feature spec|especificacao( da| de)? (feature|funcionalidade)|especificação( da| de)? (feature|funcionalidade)|spec)[[:space:]]*(:|—|-)[[:space:]]*/))
+        t = substr(t, RLENGTH + 1)
+      title = t; got_t = 1; next
+    }
+    if (!got_u && line ~ /^#+[[:space:]]+(User Story|Historia de Usuario|História de Usuário)[[:space:]]/) {
+      u = line; sub(/^#+[[:space:]]+/, "", u)
+      sub(/^(User Story|Historia de Usuario|História de Usuário)[[:space:]]*[0-9]*[[:space:]]*(-|—|:)?[[:space:]]*/, "", u)
+      sub(/[[:space:]]*\((Priority|Prioridade)[^)]*\)[[:space:]]*$/, "", u)
+      sub(/[[:space:]]+$/, "", u)
+      us = u; got_u = 1
+    }
+  }
   END {
-    flush()
-    if (mode == "capability") { print cap; exit }
-    best = ""; bp = 99
-    for (s in got) if (prio[s] < bp) { bp = prio[s]; best = s }
-    # Contexto vence Visao geral/Overview (prioridade = ordem da lista, com
-    # as variantes de Visao geral/Overview agrupadas apos Contexto).
-    print (best == "" ? "" : got[best])
+    if (title != "" && norm(title) == norm(dir)) title = ""
+    if (title != "" && us != "") print title " — " us
+    else if (title != "") print title
+    else print us
   }' "$1" | tr '\t\r' '  ' | awk "$AWK_LIB"'{ print normalize_text($0) }'
 }
 
@@ -324,7 +347,7 @@ collect_features() {
     read_regular_file "$_d/converge-report.md" && _arts="$_arts converge-report.md"
     _arts=${_arts# }
     _has=0; _sum=""
-    if read_regular_file "$_d/spec.md"; then _has=1; _sum=$(extract_summary "$_d/spec.md" feature); fi
+    if read_regular_file "$_d/spec.md"; then _has=1; _sum=$(extract_feature_summary "$_d/spec.md" "$_name"); fi
     _tasks=""
     if read_regular_file "$_d/tasks.md"; then _tasks=$(count_tasks "$_d/tasks.md"); fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_group" "$_dir" "$_name" "$_on" "$_tasks" "$_arts" "$_has" "$_sum"
@@ -337,8 +360,47 @@ collect_living() {
   find "$1" -mindepth 1 -maxdepth 1 -type f -name '*.md' | sort | while IFS= read -r _f; do
     _file=${_f##*/}
     read_regular_file "$_f" || continue
-    _sum=$(extract_summary "$_f" capability)
+    _sum=$(extract_summary "$_f")
     printf '%s\t%s\t%s\n' "$_file" "${_file%.md}" "$_sum"
+  done
+}
+
+# Titulo de um documento: 1o H1 (fora de frontmatter e de bloco de codigo).
+doc_title() {
+  awk '
+  NR == 1 && $0 == "---" { fm = 1; next }
+  fm { if ($0 == "---") fm = 0; next }
+  /^(```|~~~)/ { infence = !infence; next }
+  infence { next }
+  /^#[[:space:]]/ { t = $0; sub(/^#[[:space:]]+/, "", t); sub(/\r$/, "", t); print t; exit }' "$1" \
+    | tr '\t\r' '  ' | awk "$AWK_LIB"'{ print normalize_text($0) }'
+}
+
+# guide.raw: rank TAB relpath (a partir de docs/) TAB titulo
+# Documentos de entrada do projeto (FR-027): README/CONTRIBUTING da raiz,
+# briefing/constitution/roadmap e demais .md da raiz de docs/, e os .md de um
+# nivel em subpastas de docs/ (runbooks, contratos, politicas), menos specs/.
+collect_guide() {
+  for _f in README.md CONTRIBUTING.md; do
+    read_regular_file "$ROOT/$_f" || continue
+    printf '0\t../%s\t%s\n' "$_f" "$(doc_title "$ROOT/$_f")"
+  done
+  real_dir "$DOCS" || return 0
+  find "$DOCS" -mindepth 1 -maxdepth 1 -type f -name '*.md' | sort | while IFS= read -r _f; do
+    _b=${_f##*/}
+    [ "$_b" = README.md ] && continue
+    read_regular_file "$_f" || continue
+    case "$_b" in briefing.md) _rk=1 ;; constitution.md) _rk=2 ;; roadmap.md) _rk=3 ;; *) _rk=4 ;; esac
+    printf '%s\t%s\t%s\n' "$_rk" "$_b" "$(doc_title "$_f")"
+  done
+  find "$DOCS" -mindepth 1 -maxdepth 1 -type d | sort | while IFS= read -r _d; do
+    _n=${_d##*/}
+    case "$_n" in specs|.*|_*) continue ;; esac
+    real_dir "$_d" || continue
+    find "$_d" -mindepth 1 -maxdepth 1 -type f -name '*.md' | sort | while IFS= read -r _f; do
+      read_regular_file "$_f" || continue
+      printf '5\t%s/%s\t%s\n' "$_n" "${_f##*/}" "$(doc_title "$_f")"
+    done
   done
 }
 
@@ -442,6 +504,19 @@ render_feature_rows() {
     }' "$W/features.proc"
 }
 
+render_guide_region() {
+  _o=$1
+  : > "$_o"
+  [ "$N_DOCS" -gt 0 ] || return 0
+  printf '## Project documents\n\n| Document | Title |\n|----------|-------|\n' >> "$_o"
+  awk -F'\t' "$AWK_LIB"'BEGIN { init_ord() }
+    {
+      lab = $2; if (lab ~ /^\.\.\//) { lab = substr(lab, 4) " (repository root)" }
+      t = ($3 == "" ? "sem titulo" : $3)
+      printf "| [%s](%s) | %s |\n", escape_md(lab), url_encode_path($2), t
+    }' "$W/guide.proc" >> "$_o"
+}
+
 render_catalog_region() {
   _o=$1
   : > "$_o"
@@ -468,7 +543,7 @@ render_summary_region() {
   _o=$1
   : > "$_o"
   _any=0
-  for _r in "Active features:$N_ACTIVE:active-features" "Archived features:$N_ARCHIVED:archived-features" \
+  for _r in "Project documents:$N_DOCS:project-documents" "Active features:$N_ACTIVE:active-features" "Archived features:$N_ARCHIVED:archived-features" \
             "Living capabilities:$N_LIVING:living-capabilities" "Skills:$N_SKILLS:skills" \
             "Commands:$N_COMMANDS:commands" "Agents:$N_AGENTS:agents"; do
     _label=${_r%%:*}; _rest=${_r#*:}; _cnt=${_rest%%:*}; _anchor=${_rest#*:}
@@ -489,7 +564,7 @@ validate_markers() {
   /^<!-- cstk-index:(begin|end) [^ ]* -->$/ {
     s = $0; sub(/^<!-- cstk-index:/, "", s); sub(/ -->$/, "", s)
     split(s, P, " "); kind = P[1]; name = P[2]
-    if (name != "summary" && name != "features" && name != "catalog") {
+    if (name != "summary" && name != "guide" && name != "features" && name != "catalog") {
       printf "marcador com nome de regiao desconhecido na linha %d: %s\n", NR, $0 > "/dev/stderr"; status = 4; exit
     }
     if (kind == "begin") {
@@ -517,7 +592,7 @@ compose_document() {
     {
       printf '# Documentation index\n\n'
       printf 'Sections between `cstk-index` markers are generated by `/cstk-index`; edit outside them.\n'
-      for _r in summary features catalog; do
+      for _r in summary guide features catalog; do
         printf '\n<!-- cstk-index:begin %s -->\n' "$_r"
         [ ! -s "$W/$_r.body" ] || cat "$W/$_r.body"
         printf '<!-- cstk-index:end %s -->\n' "$_r"
@@ -533,21 +608,36 @@ compose_document() {
     while ((getline line < f) > 0) print line
     close(f)
   }
-  BEGIN { skipping = "" }
+  function emit_region(r) {
+    print "<!-- cstk-index:begin " r " -->"
+    emit_body(r)
+    print "<!-- cstk-index:end " r " -->"
+    done_r[r] = 1
+  }
+  BEGIN { skipping = ""; nreg = split("summary guide features catalog", R, " ") }
   {
     lines[NR] = $0
+    if ($0 ~ /^<!-- cstk-index:begin (summary|guide|features|catalog) -->$/) {
+      r = $0; sub(/^<!-- cstk-index:begin /, "", r); sub(/ -->$/, "", r); present[r] = 1
+    }
   }
   END {
     total = NR
     for (i = 1; i <= total; i++) {
       l = lines[i]
       if (skipping != "") {
-        if (l == "<!-- cstk-index:end " skipping " -->") { skipping = ""; present_end[cur] = 1; print l; lastprinted = i }
+        if (l == "<!-- cstk-index:end " skipping " -->") {
+          skipping = ""; print l; lastprinted = i
+          # Regiao nova ausente do arquivo entra logo depois da regiao que a
+          # precede na ordem canonica (ex.: guide depois de summary).
+          for (k = 1; k <= nreg; k++) if (R[k] == cur) break
+          for (k = k + 1; k <= nreg && !(R[k] in present) && !(R[k] in done_r); k++) { print ""; emit_region(R[k]) }
+        }
         continue
       }
-      if (l ~ /^<!-- cstk-index:begin (summary|features|catalog) -->$/) {
+      if (l ~ /^<!-- cstk-index:begin (summary|guide|features|catalog) -->$/) {
         r = l; sub(/^<!-- cstk-index:begin /, "", r); sub(/ -->$/, "", r)
-        present[r] = 1; cur = r
+        cur = r; done_r[r] = 1
         print l; emit_body(r); skipping = r; lastprinted = i
         continue
       }
@@ -555,20 +645,17 @@ compose_document() {
       else { print l; lastprinted = i }
     }
     missing = 0
-    split("summary features catalog", R, " ")
-    for (k = 1; k <= 3; k++) if (!(R[k] in present)) missing = 1
+    for (k = 1; k <= nreg; k++) if (!(R[k] in done_r)) missing = 1
     if (missing) {
       if (unterminated) printf "\n"
       if (total > 0) print ""
       first = 1
-      for (k = 1; k <= 3; k++) {
+      for (k = 1; k <= nreg; k++) {
         r = R[k]
-        if (r in present) continue
+        if (r in done_r) continue
         if (!first) print ""
         first = 0
-        print "<!-- cstk-index:begin " r " -->"
-        emit_body(r)
-        print "<!-- cstk-index:end " r " -->"
+        emit_region(r)
       }
     }
   }' "$_old" > "$_new"
@@ -662,16 +749,19 @@ FILTER=$(locate_secrets_filter)
 { collect_features active "$SPECS"; collect_features archived "$SPECS/_archived"; } > "$W/features.raw"
 collect_living "$SPECS/current" > "$W/living.raw"
 collect_catalog "$PLUGINS" > "$W/catalog.raw"
+collect_guide > "$W/guide.raw"
 
 # Ordenacao deterministica (LC_ALL=C) pela chave de ordenacao (dir_name / file / kind,plugin,name).
 sort -t "$(printf '\t')" -k1,1 -k2,2 "$W/features.raw" > "$W/features.sorted"
 sort -t "$(printf '\t')" -k1,1 "$W/living.raw" > "$W/living.sorted"
 sort -t "$(printf '\t')" -k1,1n -k3,3 -k4,4 "$W/catalog.raw" > "$W/catalog.sorted"
+sort -t "$(printf '\t')" -k1,1n -k2,2 "$W/guide.raw" > "$W/guide.sorted"
 
 # Filtro de segredos + truncamento + escape dos textos copiados (FR-018, FR-026).
 finalize_texts "$W/features.sorted" 8 "$W/features.proc" || { emit_report error; exit 1; }
 finalize_texts "$W/living.sorted" 3 "$W/living.proc" || { emit_report error; exit 1; }
 finalize_texts "$W/catalog.sorted" 7 "$W/catalog.proc" || { emit_report error; exit 1; }
+finalize_texts "$W/guide.sorted" 3 "$W/guide.proc" || { emit_report error; exit 1; }
 
 N_ACTIVE=$(awk -F'\t' '$1 == "active"' "$W/features.proc" | wc -l | tr -d ' ')
 N_ARCHIVED=$(awk -F'\t' '$1 == "archived"' "$W/features.proc" | wc -l | tr -d ' ')
@@ -679,6 +769,7 @@ N_LIVING=$(wc -l < "$W/living.proc" | tr -d ' ')
 N_SKILLS=$(awk -F'\t' '$2 == "skill"' "$W/catalog.proc" | wc -l | tr -d ' ')
 N_COMMANDS=$(awk -F'\t' '$2 == "command"' "$W/catalog.proc" | wc -l | tr -d ' ')
 N_AGENTS=$(awk -F'\t' '$2 == "agent"' "$W/catalog.proc" | wc -l | tr -d ' ')
+N_DOCS=$(wc -l < "$W/guide.proc" | tr -d ' ')
 
 if [ $((N_ACTIVE + N_ARCHIVED + N_LIVING + N_SKILLS + N_COMMANDS + N_AGENTS)) -eq 0 ] && [ ! -f "$README" ]; then
   emit_report nothing-to-index
@@ -686,6 +777,7 @@ if [ $((N_ACTIVE + N_ARCHIVED + N_LIVING + N_SKILLS + N_COMMANDS + N_AGENTS)) -e
 fi
 
 render_summary_region "$W/summary.body"
+render_guide_region "$W/guide.body"
 render_features_region "$W/features.body"
 render_catalog_region "$W/catalog.body"
 
