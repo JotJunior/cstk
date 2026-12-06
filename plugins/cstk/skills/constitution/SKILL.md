@@ -2,6 +2,7 @@
 name: constitution
 description: 'Create/update immutable project governance principles. Triggers: "constitution", "criar constituicao", "principios do projeto", "governance". For point-in-time technical decisions, use ADRs instead.'
 argument-hint: "[descricao do projeto ou principios desejados]"
+background: false
 allowed-tools:
   - Read
   - Write

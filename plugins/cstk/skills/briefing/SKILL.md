@@ -2,6 +2,7 @@
 name: briefing
 description: 'Structured project discovery interview (vision, users, constraints, stack). Triggers: "briefing", "discovery", "iniciar projeto", "kickoff". Skip if briefing already complete and user did not ask for update.'
 argument-hint: "[descricao inicial do projeto ou vazio para entrevista completa]"
+background: false
 allowed-tools:
   - Read
   - Write
