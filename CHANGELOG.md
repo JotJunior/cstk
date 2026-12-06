@@ -5,6 +5,34 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.30.0] - 2026-12-06
+
+O `docs/README.md` gerado pelo `cstk-index` so servia a quem ja sabia qual
+feature procurar. No primeiro projeto real (55 features), 41 ficaram com
+`resumo indisponivel`, e os resumos que existiam descreviam o estado anterior
+a implementacao. O indice passa a resumir pelo que a feature entrega e a
+listar os documentos de entrada do projeto.
+
+### Changed
+
+- **Resumo de feature = titulo + primeira User Story.** `extract_feature_summary`
+  (`cstk-index.sh`) usa o H1 da spec sem o prefixo de template
+  (`Feature Specification:`/`Especificacao da Feature:`) e o titulo da primeira
+  User Story sem numero nem `(Priority: ...)`, separados por ` — `. A secao
+  `## Contexto` deixou de ser fonte. Titulo igual ao nome da pasta e descartado;
+  sem titulo nem User Story continua `resumo indisponivel`. Substitui as
+  decisoes CHK031/CHK032 da 10.28.0 (FR-003 revisto em
+  `docs/specs/cstk-index/spec.md`).
+
+### Added
+
+- **Regiao `guide` ("Project documents").** Lista `README.md`/`CONTRIBUTING.md`
+  da raiz, os `.md` da raiz de `docs/` (briefing, constitution e roadmap
+  primeiro) e os `.md` de um nivel nas subpastas de `docs/` (runbooks, contratos,
+  politicas), fora `docs/specs/` e pastas com `_` ou `.`, cada um com o primeiro
+  H1. Um `docs/README.md` gerado antes recebe a regiao logo apos `summary`, sem
+  tocar o texto manual (FR-027). Cenarios novos em `tests/test_cstk-index.sh`.
+
 ## [10.29.0] - 2026-12-06
 
 Três issues abertas a partir do Claude Code 2.1.337 e do provisionamento de
@@ -9741,6 +9769,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.30.0]: https://github.com/JotJunior/cstk/releases/tag/v10.30.0
 [10.29.0]: https://github.com/JotJunior/cstk/releases/tag/v10.29.0
 [10.28.0]: https://github.com/JotJunior/cstk/releases/tag/v10.28.0
 [10.27.0]: https://github.com/JotJunior/cstk/releases/tag/v10.27.0

@@ -19,13 +19,13 @@ S="$REPO_ROOT/plugins/cstk/skills/cstk-index/scripts/cstk-index.sh"
 
 _f() { _fail "$1" "$2"; return 1; }
 
-# _fx_spec DIR [CONTEXT_TEXT]: cria pasta de feature com spec.md.
+# _fx_spec DIR [TITLE]: cria pasta de feature com spec.md; TITLE vira o resumo.
 _fx_spec() {
   mkdir -p "$1"
   if [ -n "${2:-}" ]; then
-    printf '# Feature Specification: x\n\n**Feature**: `x`\n\n## Contexto\n\n%s\n\n## Requirements\n\nOutro texto.\n' "$2" > "$1/spec.md"
+    printf '# Feature Specification: %s\n\n**Feature**: `x`\n\n## Contexto\n\nHoje o sistema faz outra coisa.\n\n## Requirements\n\nOutro texto.\n' "$2" > "$1/spec.md"
   else
-    printf '# Feature Specification: x\n\n## Requirements\n\nTexto.\n' > "$1/spec.md"
+    printf '**Feature**: `x`\n\n## Requirements\n\nTexto.\n' > "$1/spec.md"
   fi
 }
 
@@ -192,26 +192,24 @@ scenario_4_arquivada_com_e_sem_prefixo() {
 scenario_5_resumo_regra_e_placeholder() {
   mktemp_test || return 2
   _d="$TMPDIR_TEST/docs/specs"
-  mkdir -p "$_d/ctx" "$_d/ov" "$_d/ovac" "$_d/clar" "$_d/ingles" "$_d/vazio" "$_d/ctxlate" "$_d/fence"
-  printf '# T\n\n**Created**: 2026\n\n## Contexto\n\nResumo de contexto.\n' > "$_d/ctx/spec.md"
-  printf '# T\n\n## Overview\n\nResumo overview.\n' > "$_d/ov/spec.md"
-  printf '# T\n\n## Vis\303\243o geral\n\nResumo visao acentuada.\n' > "$_d/ovac/spec.md"
-  printf '# T\n\n## Clarifications\n\n- Q: algo? -> A: sim\n\n## User Scenarios\n\n### User Story 1\n\nTexto da user story que NAO deve virar resumo.\n' > "$_d/clar/spec.md"
-  printf '# T\n\n## Context\n\nSinonimo nao aceito.\n' > "$_d/ingles/spec.md"
-  printf '# T\n\n**Feature**: `x`\n' > "$_d/vazio/spec.md"
-  printf '# T\n\n## Clarifications\n\n- Q: a\n\n## Contexto\n\nContexto tardio.\n' > "$_d/ctxlate/spec.md"
-  printf '# T\n\n## Contexto\n\n```\ncodigo ignorado\n```\n\nParagrafo real.\n' > "$_d/fence/spec.md"
+  mkdir -p "$_d/both" "$_d/tonly" "$_d/uonly" "$_d/pt" "$_d/vazio" "$_d/fence" "$_d/hist"
+  printf '# Feature Specification: Papel Executivo\n\n## Contexto\n\nHoje o sistema tem tres papeis.\n\n## User Scenarios & Testing\n\n### User Story 1 - O admin concede o papel (Priority: P1)\n\nTexto.\n\n### User Story 2 - Outra (Priority: P2)\n' > "$_d/both/spec.md"
+  printf '# Feature Specification: Somente titulo\n\n## Contexto\n\nTexto anterior.\n' > "$_d/tonly/spec.md"
+  printf '# Feature Specification: uonly\n\n### User Story 1 - So a historia (Priority: P1)\n' > "$_d/uonly/spec.md"
+  printf '# Especifica\303\247\303\243o da Feature: Titulo em portugues\n' > "$_d/pt/spec.md"
+  printf '**Feature**: `x`\n\n## Contexto\n\nContexto sem titulo.\n' > "$_d/vazio/spec.md"
+  printf '```\n# Nao e titulo\n```\n\n# Feature Specification: Titulo real\n' > "$_d/fence/spec.md"
+  printf '# Feature Specification: Historico\n\n## Clarifications\n\n- Q: algo? -> A: sim\n' > "$_d/hist/spec.md"
   assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
   _r="$TMPDIR_TEST/docs/README.md"
-  grep -q '^| ctx | Resumo de contexto\. |' "$_r" || _f "ctx" "resumo de Contexto" || return 1
-  grep -q '^| ov | Resumo overview\. |' "$_r" || _f "ov" "resumo de Overview" || return 1
-  grep -q '^| ovac | Resumo visao acentuada\. |' "$_r" || _f "ovac" "Visao geral acentuada" || return 1
-  grep -q '^| clar | resumo indisponivel |' "$_r" || _f "clar" "deveria ser resumo indisponivel (dec-027)" || return 1
-  grep -q 'NAO deve virar resumo' "$_r" && { _f "clar" "User Story vazou para o resumo"; return 1; }
-  grep -q '^| ingles | resumo indisponivel |' "$_r" || _f "ingles" "Context nao e sinonimo (dec-026)" || return 1
-  grep -q '^| vazio | resumo indisponivel |' "$_r" || _f "vazio" "so metadados" || return 1
-  grep -q '^| ctxlate | Contexto tardio\. |' "$_r" || _f "ctxlate" "Contexto que nao e o 1o H2" || return 1
-  grep -q '^| fence | Paragrafo real\. |' "$_r" || _f "fence" "cerca de codigo ignorada" || return 1
+  grep -q '^| both | Papel Executivo — O admin concede o papel |' "$_r" || _f "both" "titulo + 1a User Story" || return 1
+  grep -q 'tres papeis' "$_r" && { _f "both" "contexto anterior a implementacao vazou"; return 1; }
+  grep -q '^| tonly | Somente titulo |' "$_r" || _f "tonly" "so titulo" || return 1
+  grep -q '^| uonly | So a historia |' "$_r" || _f "uonly" "titulo igual a pasta descartado" || return 1
+  grep -q '^| pt | Titulo em portugues |' "$_r" || _f "pt" "prefixo em portugues removido" || return 1
+  grep -q '^| vazio | resumo indisponivel |' "$_r" || _f "vazio" "sem titulo nem User Story" || return 1
+  grep -q '^| fence | Titulo real |' "$_r" || _f "fence" "H1 dentro de cerca de codigo ignorado" || return 1
+  grep -q '^| hist | Historico |' "$_r" || _f "hist" "Clarifications nao entra no resumo" || return 1
 }
 
 scenario_5_resumo_capacidade_viva_ignora_citacao() {
@@ -431,7 +429,7 @@ scenario_relatorio_added_removed_changed_e_movida() {
   assert_stdout_contains "removed=1" || return 1
   assert_stdout_contains "- Active features/beta" || return 1
   # alterada
-  printf '# x\n\n## Contexto\n\nTexto novo.\n' > "$TMPDIR_TEST/docs/specs/alpha/spec.md"
+  printf '# Feature Specification: Texto novo\n' > "$TMPDIR_TEST/docs/specs/alpha/spec.md"
   assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
   assert_stdout_contains "changed=1" || return 1
   # movida para _archived: 1 removida + 1 adicionada
@@ -523,7 +521,7 @@ scenario_13_geracoes_concorrentes_nunca_misturam() {
 scenario_3_symlink_spec_nao_vaza_conteudo() {
   mktemp_test || return 2
   mkdir -p "$TMPDIR_TEST/fora" "$TMPDIR_TEST/root/docs/specs/f"
-  printf '# T\n\n## Contexto\n\nSENTINELA_EXTERNO_123\n' > "$TMPDIR_TEST/fora/spec.md"
+  printf '# SENTINELA_EXTERNO_123\n' > "$TMPDIR_TEST/fora/spec.md"
   ln -s "$TMPDIR_TEST/fora/spec.md" "$TMPDIR_TEST/root/docs/specs/f/spec.md"
   mkdir -p "$TMPDIR_TEST/root/docs/specs/linkdir"
   ln -s "$TMPDIR_TEST/fora" "$TMPDIR_TEST/root/docs/specs/pasta-symlink"
@@ -582,6 +580,50 @@ scenario_nome_com_espaco_gera_link_percent_encoded() {
   grep -q '](specs/minha%20feat/spec.md)' "$TMPDIR_TEST/docs/README.md" || _f "enc" "percent-encoding ausente" || return 1
 }
 
+# ---------- Documentos do projeto (regiao guide) ----------
+
+scenario_guide_lista_documentos_do_projeto() {
+  mktemp_test || return 2
+  _fx_basic "$TMPDIR_TEST"
+  _dd="$TMPDIR_TEST/docs"
+  mkdir -p "$_dd/deployment" "$_dd/_privado" "$_dd/specs/alpha/contracts"
+  printf '# Roadmap X\n' > "$_dd/roadmap.md"
+  printf '# Briefing X\n' > "$_dd/briefing.md"
+  printf '# Constitution X\n' > "$_dd/constitution.md"
+  printf -- '---\ntitle: fm\n---\n\n# Politica X\n' > "$_dd/api-policy.md"
+  printf '# Runbook X\n' > "$_dd/deployment/runbook.md"
+  printf '# Nao listar\n' > "$_dd/_privado/x.md"
+  printf '# Contrato de spec\n' > "$_dd/specs/alpha/contracts/c.md"
+  printf '# Projeto X\n' > "$TMPDIR_TEST/README.md"
+  assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
+  _o="$_dd/README.md"
+  grep -q '^## Project documents$' "$_o" || _f "guide" "heading" || return 1
+  grep -q '^| \[Project documents\](#project-documents) | 6 |$' "$_o" || _f "guide" "contagem no summary" || return 1
+  grep -q '^| \[README.md (repository root)\](../README.md) | Projeto X |$' "$_o" || _f "guide" "README da raiz" || return 1
+  grep -q '^| \[api-policy.md\](api-policy.md) | Politica X |$' "$_o" || _f "guide" "titulo depois do frontmatter" || return 1
+  grep -q '^| \[deployment/runbook.md\](deployment/runbook.md) | Runbook X |$' "$_o" || _f "guide" "runbook em subpasta" || return 1
+  grep -q 'Nao listar\|Contrato de spec' "$_o" && { _f "guide" "pasta _ ou specs listada"; return 1; }
+  _ord=$(grep -o '^| \[[a-z-]*\.md\]' "$_o" | head -4 | tr -d '|[] ' | tr '\n' ' ')
+  [ "$_ord" = "briefing.md constitution.md roadmap.md api-policy.md " ] || _f "guide" "ordem: $_ord" || return 1
+  _links_resolve "$_o" || _f "guide" "link quebrado" || return 1
+}
+
+scenario_guide_inserida_em_readme_antigo_sem_a_regiao() {
+  mktemp_test || return 2
+  _fx_basic "$TMPDIR_TEST"
+  printf '# Briefing X\n' > "$TMPDIR_TEST/docs/briefing.md"
+  printf '# Meu indice\n\n<!-- cstk-index:begin summary -->\n<!-- cstk-index:end summary -->\n\nTexto manual.\n\n<!-- cstk-index:begin features -->\n<!-- cstk-index:end features -->\n\n<!-- cstk-index:begin catalog -->\n<!-- cstk-index:end catalog -->\n' > "$TMPDIR_TEST/docs/README.md"
+  assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
+  _o="$TMPDIR_TEST/docs/README.md"
+  [ "$(grep -c '^<!-- cstk-index:begin guide -->$' "$_o")" = 1 ] || _f "guide" "regiao guide ausente ou duplicada" || return 1
+  _es=$(grep -n '^<!-- cstk-index:end summary -->$' "$_o" | cut -d: -f1)
+  _bg=$(grep -n '^<!-- cstk-index:begin guide -->$' "$_o" | cut -d: -f1)
+  _tm=$(grep -n '^Texto manual\.$' "$_o" | cut -d: -f1)
+  [ "$_es" -lt "$_bg" ] && [ "$_bg" -lt "$_tm" ] || _f "guide" "guide fora de lugar (end summary=$_es guide=$_bg manual=$_tm)" || return 1
+  assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
+  assert_stdout_contains "status=unchanged" || return 1
+}
+
 # ---------- Layout / renderizacao ----------
 
 scenario_layout_summary_features_catalog_e_colunas() {
@@ -590,7 +632,7 @@ scenario_layout_summary_features_catalog_e_colunas() {
   assert_exit 0 sh "$S" generate --root "$TMPDIR_TEST" || return 1
   _o="$TMPDIR_TEST/docs/README.md"
   head -n 1 "$_o" | grep -q '^# Documentation index$' || _f "layout" "cabecalho" || return 1
-  for _r in summary features catalog; do
+  for _r in summary guide features catalog; do
     grep -q "^<!-- cstk-index:begin $_r -->\$" "$_o" && grep -q "^<!-- cstk-index:end $_r -->\$" "$_o" \
       || _f "layout" "marcadores de $_r" || return 1
   done

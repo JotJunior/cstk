@@ -41,14 +41,20 @@ A ultima linha do stdout e sempre
 
 ## Regras
 
-- **Regioes geradas** ficam entre `<!-- cstk-index:begin|end summary|features|catalog -->`: sao
+- **Regioes geradas** ficam entre `<!-- cstk-index:begin|end summary|guide|features|catalog -->`: sao
   reescritas a cada geracao. Todo o resto de `docs/README.md` e do humano e e preservado
   byte-a-byte. NUNCA edite a mao o corpo de uma regiao gerada — corrija a fonte ou o gerador.
 - Idempotente: duas geracoes sem mudanca no disco deixam o arquivo (e o mtime) intactos.
 - Escrita atomica (temporario no mesmo diretorio + `mv`); so escreve `<root>/docs/README.md`.
 - Nenhum commit automatico: a alteracao fica no working tree para revisao do operador.
-- Resumo de feature: primeiro paragrafo de `## Contexto` (ou `## Visao geral`/`## Overview`);
-  sem essas secoes, `resumo indisponivel` — o gerador nunca deriva resumo de outro trecho.
+- Resumo de feature: titulo H1 da spec (sem o prefixo `Feature Specification:`) + o titulo da
+  primeira User Story, sem numero nem `(Priority: ...)`. Os dois descrevem o que a feature
+  entrega; a secao de contexto descreve o estado anterior a implementacao e nao entra. Titulo
+  igual ao nome da pasta e descartado; sem titulo nem User Story, `resumo indisponivel`.
+- **Project documents** (regiao `guide`): `README.md`/`CONTRIBUTING.md` da raiz do repositorio,
+  os `.md` da raiz de `docs/` (briefing, constitution e roadmap primeiro) e os `.md` de um nivel
+  nas subpastas de `docs/` (runbooks, contratos, politicas), menos `docs/specs/` e pastas que
+  comecam com `_` ou `.`. A coluna Title e o primeiro H1 do arquivo.
 - Os orquestradores (`/feature-00c`, `/agente-00c` e os resumes) regeneram o indice ao fim bem
   sucedido da execucao (best-effort, nunca altera o desfecho).
 
