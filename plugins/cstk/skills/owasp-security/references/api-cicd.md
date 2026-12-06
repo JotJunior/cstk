@@ -150,6 +150,10 @@ Published 2022, still authoritative in 2026. Complements supply-chain coverage i
 
 ### CICD-SEC-3 — Dependency Chain Abuse (depth)
 
+Before reporting any of these as a finding, apply the rules in `SKILL.md` →
+"Dependencies, CI and release": name who can influence the resolved version,
+which build consumes it, and what boundary follows.
+
 Three sub-attacks:
 - **Typosquatting:** `reqeusts` (typo) instead of `requests` — name lookup grabs the wrong package.
 - **Dependency confusion:** internal package name `acme-utils` also published to public registry — public takes precedence in some resolver configs.

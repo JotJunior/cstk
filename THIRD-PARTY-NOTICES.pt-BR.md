@@ -62,8 +62,8 @@ As regras de relato de achados da skill `owasp-security` — a seção
 `plugins/cstk/skills/owasp-security/SKILL.md` (todo achado nomeia a barreira
 cruzada e o efeito; os vereditos `confirmed` / `needs_validation` / `rejected`,
 com severidade só para `confirmed`; as âncoras de severidade de `critical` a
-`informational` e a pergunta que separa high de medium; os erros comuns de
-relato) — são **adaptadas** da skill **security-audit** da Cloudflare (commit
+`informational` e a pergunta que separa high de medium; as regras de
+dependências, CI e release; os erros comuns de relato) — são **adaptadas** da skill **security-audit** da Cloudflare (commit
 `c1c8a8c`).
 
 - Projeto: <https://github.com/cloudflare/security-audit-skill>

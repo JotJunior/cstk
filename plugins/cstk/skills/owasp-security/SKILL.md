@@ -160,6 +160,35 @@ To separate `high` from `medium`, ask: does the result **fully defeat** an
 explicit control on an action with real consequences, or only **weaken** it? If
 you cannot state the concrete damage, the severity is lower than it feels.
 
+### Dependencies, CI and release
+
+Supply-chain candidates follow the same rule. In this domain the boundary is
+easy to skip, so spell it out:
+
+- **A dependency is not a finding by itself.** A floating version range, an
+  unpinned action or image tag, or a package with a published advisory becomes
+  a finding only when you show who can influence what gets resolved (a public
+  registry namespace, a mutable tag, a fork), which build or runtime consumes
+  it, and what execution or release boundary follows. Without that path it is
+  a hardening note. A dependency check reports the path to the risk, not one
+  line per advisory.
+- **Follow integrity across every handoff**: source, resolved inputs, build
+  worker, artifact, test result, signature or attestation, promotion, update
+  consumer. A broken handoff counts only when a different mutable name or an
+  unbound digest reaches a real consumer.
+- **CI configuration is authorization code.** State which event triggers the
+  workflow, whose code runs, which secrets and tokens exist, and what it may
+  publish or change. Excess permission alone is a hardening note; a finding
+  needs a privileged action that lower-trust input can reach.
+- **A checksum fetched from the same location as the artifact is not
+  independent integrity.** It catches a corrupted download, not a tampered
+  release. Name the trusted root and what happens when verification fails.
+- **Hosted facts are `needs_validation`.** Branch protection, runner settings,
+  registry configuration, the signing service and production promotion are
+  usually not in the repository. Check the package manager and host defaults
+  for the pinned version; when they are not visible, write the missing fact
+  instead of assuming the default.
+
 ### Report format
 
 ```markdown
@@ -198,8 +227,9 @@ partial; never imply that the parts not reviewed are fine.
 7. A finding with no `path:line` or artifact section.
 8. Generic hardening advice as the fix, where a specific source change exists.
 
-> The verdict model, severity anchors, and anti-patterns above are adapted from
-> Cloudflare's `security-audit` skill (MIT) — see `THIRD-PARTY-NOTICES.md`.
+> The verdict model, severity anchors, supply-chain rules, and anti-patterns
+> above are adapted from Cloudflare's `security-audit` skill (MIT) — see
+> `THIRD-PARTY-NOTICES.md`.
 
 ## Secure Code Patterns
 
