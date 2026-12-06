@@ -5,6 +5,36 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.28.0] - 2026-12-06
+
+Nova skill `cstk-index`: gera `docs/README.md`, o índice navegável do projeto.
+Cada feature (ativa, arquivada ou capacidade viva) aparece com resumo de uma
+linha, progresso de tarefas e links só para os artefatos que existem; um
+catálogo lista todas as skills, commands e agents de todo `plugins/*`. Tudo é
+derivado do disco: campo sem medição mostra `nao medido`, nunca zero inventado.
+
+### Added
+
+- **Skill `cstk-index`** (`/cstk-index [check]`) com o script POSIX
+  `cstk-index.sh` (`generate` e `check`): três regiões geradas entre
+  marcadores `<!-- cstk-index:begin|end ... -->`, texto manual fora delas
+  preservado byte a byte, escrita atômica e idempotente, ordenação
+  independente de locale, symlinks nunca lidos nem seguidos.
+- **Regeneração automática** ao fim bem-sucedido de uma execução autônoma
+  (`concluida` com `concluido` ou `concluido_roadmap`), nos 4 commands pai
+  (`feature-00c`, `feature-00c-resume`, `agente-00c`, `agente-00c-resume`):
+  best-effort, nunca altera o desfecho da execução e nunca cria commit.
+- Todo texto copiado das fontes passa por `secrets-filter.sh scrub`; sem o
+  filtro a geração é recusada (exit 1).
+- Perfis: `cstk-index` entra em `sdd` (18 → 19) e `complementary` (12 → 13);
+  `all` passa de 31 para 32 skills.
+
+### Changed
+
+- O resumo da feature vem só de `## Contexto` ou `## Visão geral`/`## Overview`;
+  sem essas seções o índice mostra `resumo indisponivel` e nunca deriva o
+  resumo da primeira User Story.
+
 ## [10.27.0] - 2026-12-06
 
 A `owasp-security` passa a ter regra própria para achados de dependências,
@@ -9669,6 +9699,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.28.0]: https://github.com/JotJunior/cstk/releases/tag/v10.28.0
 [10.27.0]: https://github.com/JotJunior/cstk/releases/tag/v10.27.0
 [10.26.0]: https://github.com/JotJunior/cstk/releases/tag/v10.26.0
 [10.25.1]: https://github.com/JotJunior/cstk/releases/tag/v10.25.1
