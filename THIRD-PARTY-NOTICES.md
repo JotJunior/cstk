@@ -62,7 +62,8 @@ The finding-reporting rules of the `owasp-security` skill — the section
 `plugins/cstk/skills/owasp-security/SKILL.md` (a finding must name a crossed
 boundary and a result; the `confirmed` / `needs_validation` / `rejected`
 verdicts, with severity only for `confirmed`; the `critical` … `informational`
-severity anchors and the high/medium question; the reporting anti-patterns) —
+severity anchors and the high/medium question; the dependency, CI and release
+rules; the reporting anti-patterns) —
 are **adapted** from Cloudflare's **security-audit** skill (commit `c1c8a8c`).
 
 - Project: <https://github.com/cloudflare/security-audit-skill>

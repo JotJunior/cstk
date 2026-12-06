@@ -9,6 +9,9 @@
 #     para bloquear (`critical`/`high`, referencias de fase plan.md) continuam
 #     nela: renomear a escala desligaria o gate em silencio
 #   - a atribuicao a skill da Cloudflare (MIT) esta nos dois THIRD-PARTY-NOTICES
+#   - a regra de cadeia de suprimentos: dependencia nao e achado sozinha, CI e
+#     codigo de autorizacao, checksum da mesma origem nao e integridade
+#     independente; a referencia CICD-SEC-3 aponta para ela
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -62,6 +65,25 @@ scenario_formato_de_relato_e_atribuicao() {
     grep -q 'Copyright (c) 2025-2026 Cloudflare, Inc.' "$REPO_ROOT/$_n" \
       || { _fail "$_n sem o aviso de copyright da licenca MIT" ""; return 1; }
   done
+}
+
+scenario_regras_de_dependencias_ci_e_release() {
+  _s=$(_section)
+  printf '%s\n' "$_s" | grep -q '^### Dependencies, CI and release$' \
+    || { _fail "subsecao de cadeia de suprimentos ausente" ""; return 1; }
+  for _r in 'A dependency is not a finding by itself' \
+            'CI configuration is authorization code' \
+            'Hosted facts are `needs_validation`'; do
+    printf '%s\n' "$_s" | grep -q -- "$_r" \
+      || { _fail "regra ausente: $_r" ""; return 1; }
+  done
+  _j=$(printf '%s\n' "$_s" | tr '\n' ' ')
+  printf '%s\n' "$_j" | grep -q 'reports the path to the risk, not one *line per advisory' \
+    || { _fail "regra de relatar o caminho, nao cada advisory, ausente" ""; return 1; }
+  printf '%s\n' "$_j" | grep -q 'same location as the artifact is not *independent integrity' \
+    || { _fail "regra do checksum da mesma origem ausente" ""; return 1; }
+  grep -q 'Dependencies, CI and release' "$REPO_ROOT/plugins/cstk/skills/owasp-security/references/api-cicd.md" \
+    || { _fail "api-cicd.md (CICD-SEC-3) sem apontar a regra" ""; return 1; }
 }
 
 run_all_scenarios
