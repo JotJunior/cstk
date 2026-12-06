@@ -1,0 +1,10 @@
+{"query": "cstk-index", "expect": "cstk-index"}
+{"query": "/cstk-index", "expect": "cstk-index"}
+{"query": "gera o docs/README.md com o indice de todas as features e artefatos do projeto", "expect": "cstk-index"}
+{"query": "atualiza o indice da documentacao, adicionei uma feature nova em docs/specs", "expect": "cstk-index"}
+{"query": "quero um unico documento que liste todas as skills, commands e agents do toolkit com a descricao de cada um", "expect": "cstk-index"}
+{"query": "generate the documentation index for this repo: every feature with its spec, plan and tasks linked", "expect": "cstk-index"}
+{"query": "o indice de docs esta desatualizado? so verifica, nao escreve nada", "expect": "cstk-index"}
+{"query": "preciso de um mapa navegavel das features ativas, arquivadas e capacidades vivas, com resumo de uma linha e progresso de tarefas", "expect": "cstk-index"}
+{"query": "move uma feature para _archived e regenera o README de docs para refletir isso", "expect": "cstk-index"}
+{"query": "where can a newcomer find every feature and its generated artifacts in one place?", "expect": "cstk-index"}

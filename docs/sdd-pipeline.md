@@ -100,6 +100,7 @@ feeds the next.
 - **Simple feature**: `specify` → `plan` → `create-tasks` → `execute-task`
 - **Bug fix**: `bugfix` (standalone skill, no pipeline required)
 - **Existing project adopting the cstk**: `cstk-init` — inventories what the project already has, creates or reviews `docs/briefing.md` and `docs/constitution.md` (asking only what the project does not answer) and, if you accept, registers the existing features as reconstructed specs; from there the pipeline continues with `clarify`/`plan`/`create-tasks` on those specs
+- **Navigable index of `docs/`**: `cstk-index` — generates `docs/README.md` with every feature (summary, task progress, artifact links) and a catalog of skills, commands and agents; the orchestrators regenerate it when an autonomous run finishes successfully (best-effort, no automatic commit)
 - **Existing project, starting from scratch on the docs**: `briefing` → `constitution` (no scaffold needed — the skills create `docs/briefing.md` and `docs/constitution.md` themselves)
 - **Only need tasks**: `create-tasks` directly (if you already have enough context)
 
