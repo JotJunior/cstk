@@ -102,6 +102,17 @@ you can review the route, instead of blindly trusting the chain of steps.
   before closing the interrupted wave and continuing the same stage. The
   `SessionStart` hook shows the same notice. It is a hint, not proof: a long
   background command leaves the wave without tool calls for just as long.
+- **Headless runs (`claude -p`) can end with exit 1** (issue #267): since
+  Claude Code 2.1.337, `claude -p` and SDK runs end with `is_error: true`
+  and exit 1 when auto mode could not check an action; up to 2.1.336 they
+  ended with exit 0. `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` turns
+  this off, but it hides exactly the actions nobody checked, so keep the
+  default and read the log. The exit code does not say how the run ended:
+  read the state (`state-rw.sh get --state-dir <SD> --field
+  '.execution.status'`). If the session ended in the middle of a wave, the
+  recovery is the same as closing the terminal mid-wave (previous item).
+  The obedience evals in `tests/eval/` report a non-zero `claude -p` exit
+  as "not evaluable" (exit 2), never as a divergence.
 - **No native observability of consumed tokens**: the session budget uses
   proxies (wave tool calls, wallclock, state size).
 - **No raw `git push`, no external deploy, no `sudo`**: by the feature's

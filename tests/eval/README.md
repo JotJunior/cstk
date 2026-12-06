@@ -34,6 +34,16 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 | `eval_roadmap-wave-frontier.sh` | `/roadmap-wave` headless: (A) sem `--yes` obedece o fail-safe FR-014 (nada lançado, fim silencioso); (B) com `--yes` e fronteira vazia roda o frontier de verdade e reporta o vazio sem lançar | Camada C do plano de e2e da leva paralela (complementa `tests/test_e2e_roadmap_wave.sh`) |
 | `eval_precedent-calibration.sh` | `cstk recall --precedents` sobre a base REAL (`~/.claude/cstk/knowledge.db`, somente leitura): (A) reapresenta a pergunta dos pares medidos na calibracao (108/112, 242/251 — `blocks.id`, sobrescreva com `EVAL_PAIRS`) e reporta se o par foi recuperado ou colapsado por dedup; (B) imprime o histograma de Jaccard dos vizinhos de uma amostra (`EVAL_SAMPLE`, default 60) para comparar com a research Decision 2. Pula (exit 2) sem `sqlite3` ou sem `knowledge.db` | clarify-precedent-source, quickstart Cenario 8 |
 
+## `claude -p` com exit diferente de 0
+
+`eval_noninteractive-tier.sh` e `eval_roadmap-wave-frontier.sh` guardam o
+exit do `claude -p`. Quando as asserções falham e o `claude -p` não saiu com
+0, o eval sai `2` (`RESULT|...|nao-avaliavel`): a execução headless não
+terminou bem, então a falha não prova desobediência. Desde o Claude Code
+2.1.337 isso inclui o exit 1 com `is_error: true` de uma ação que o auto mode
+não conseguiu checar (issue #267). Asserções que passam continuam
+`conforme`, qualquer que seja o exit.
+
 ## Cenario 9 manual: clarify ponta a ponta com precedente (`clarify-precedent-source`)
 
 Nao ha script: o comportamento do `clarify-answerer` (LLM) com a 4a fonte so

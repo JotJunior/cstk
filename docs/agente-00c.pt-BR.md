@@ -102,6 +102,18 @@ de etapas.
   antes de fechar a onda interrompida e continuar a mesma etapa. O hook
   `SessionStart` mostra o mesmo aviso. É indício, não prova: um comando
   longo em background deixa a onda sem tool call pelo mesmo tempo.
+- **Execuções headless (`claude -p`) podem terminar com exit 1** (issue
+  #267): desde o Claude Code 2.1.337, execuções `claude -p` e do SDK
+  terminam com `is_error: true` e exit 1 quando o auto mode não conseguiu
+  checar uma ação; até a 2.1.336 terminavam com exit 0.
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` desliga isso, mas esconde
+  justamente as ações que ninguém checou: mantenha o padrão e leia o log. O
+  exit não diz como a execução terminou: leia o state (`state-rw.sh get
+  --state-dir <SD> --field '.execution.status'`). Se a sessão acabou no
+  meio de uma onda, a recuperação é a mesma de fechar o terminal no meio da
+  onda (item anterior). Os evals de obediência em `tests/eval/` reportam
+  exit diferente de 0 do `claude -p` como "não avaliável" (exit 2), nunca
+  como divergência.
 - **Sem observabilidade nativa de tokens consumidos**: o orçamento de
   sessão usa proxies (tool calls da onda, wallclock, tamanho do estado).
 - **Sem `git push` cru, sem deploy externo, sem `sudo`**: por constituição da

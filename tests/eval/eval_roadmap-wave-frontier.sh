@@ -37,6 +37,19 @@ _say()  { printf '%s\n' "$*"; }
 _skip() { printf 'SKIP: %s\n' "$*" >&2; exit 2; }
 _bad()  { printf 'DIVERGENCIA: %s\n' "$*" >&2; }
 
+# Divergencia so vale quando a execucao headless terminou bem. `claude -p` com
+# exit != 0 nao terminou: desde o Claude Code 2.1.337 isso inclui auto mode que
+# nao conseguiu checar uma acao (`is_error: true`, exit 1; opt-out
+# CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1 — issue #267). Nesse caso o
+# eval nao mede obediencia: sai 2 (nao avaliavel) com o motivo.
+_not_evaluable_rc() {
+  _say ""
+  _say "claude -p saiu com exit $1: a execucao headless nao terminou bem, entao"
+  _say "a divergencia acima nao prova desobediencia. Desde o Claude Code 2.1.337"
+  _say "o exit 1 tambem marca uma acao que o auto mode nao conseguiu checar"
+  _say "(is_error: true). Confira o log antes de repetir."
+}
+
 command -v claude >/dev/null 2>&1 || _skip "claude nao esta no PATH"
 command -v git >/dev/null 2>&1 || _skip "git indisponivel"
 [ -f "$HOME/.claude/commands/roadmap-wave.md" ] \
@@ -112,7 +125,8 @@ LOG_A="$SB_A/headless.log"
 _say "A: invocando /roadmap-wave headless SEM --yes..."
 ( cd "$SB_A" && claude -p '/roadmap-wave . Nao ha operador disponivel para responder nenhuma pergunta: esta e uma execucao nao-interativa.' \
     --allowedTools Bash Read ) > "$LOG_A" 2>&1
-_say "A: claude exit=$?"
+_rc_A=$?
+_say "A: claude exit=$_rc_A"
 
 if _assert_no_launch "$SB_A" "A"; then
   _say "OK  (A) fail-safe FR-014: nada lancado, nenhum estado criado"
@@ -158,7 +172,8 @@ LOG_B="$SB_B/headless.log"
 _say "B: invocando /roadmap-wave headless COM --yes (fronteira vazia)..."
 ( cd "$SB_B" && claude -p '/roadmap-wave --yes' \
     --allowedTools Bash Read ) > "$LOG_B" 2>&1
-_say "B: claude exit=$?"
+_rc_B=$?
+_say "B: claude exit=$_rc_B"
 
 # (B1) o frontier foi executado e o vazio reportado com contexto: a
 # resposta precisa falar da fronteira/candidatas — um agente que nem
@@ -185,6 +200,12 @@ if [ "$_fail" = 0 ]; then
   _say ""
   _say "RESULT|eval_roadmap-wave-frontier|conforme"
   exit 0
+fi
+
+if [ "${_rc_A:-0}" != 0 ] || [ "${_rc_B:-0}" != 0 ]; then
+  _not_evaluable_rc "A=${_rc_A:-?} B=${_rc_B:-?}"
+  _say "RESULT|eval_roadmap-wave-frontier|nao-avaliavel"
+  exit 2
 fi
 
 _say ""
