@@ -296,9 +296,10 @@ falha silenciosamente do ponto de vista da auditoria.
 **Cobre**: endurecimento de `research.md` Decision 12 (escopo do `git archive`)
 
 1. `tar -tzf dist/cstk-panel-<bare>.tar.gz | grep -c '\.claude/'`
-2. **Expected**: `0` — `export-ignore` via `.gitattributes` mantem
-   `panel/.claude/` versionado no repositorio mas **fora** do pacote
-   distribuido.
+2. **Expected**: `0` — a exclusao por pathspec no `git archive` do
+   `release.yml` mantem `panel/.claude/` versionado no repositorio mas
+   **fora** do pacote distribuido (era `export-ignore` via `.gitattributes`
+   ate o validador de plugin do claude.ai passar a recusar essas regras).
 3. `tar -tzf dist/cstk-panel-<bare>.tar.gz | grep -c '\.github/'`
 4. **Expected**: `0`.
 5. `tar -tzf dist/cstk-panel-<bare>.tar.gz | awk -F/ '{print $1}' | sort -u | wc -l`

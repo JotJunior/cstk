@@ -20,8 +20,10 @@
 #   5. Build deterministico do tarball via `scripts/build-release.sh <tag>`
 #   6. Empacotamento do painel via `git archive HEAD:panel` (FR-010, FR-011;
 #      docs/specs/panel-monorepo/contracts/serve-asset-selection.md §4) —
-#      `panel/.gitattributes` (export-ignore) garante `.claude/`/`.github/`
-#      fora do pacote; `panel/package.json`+`package-lock.json` ficam na raiz
+#      a exclusao por pathspec (`:(exclude).claude`/`:(exclude).github`)
+#      garante `.claude/`/`.github/` fora do pacote — nunca por atributo de
+#      .gitattributes, que o validador de plugin do claude.ai recusa;
+#      `panel/package.json`+`package-lock.json` ficam na raiz
 #      da arvore extraida por herdarem de `HEAD:panel`
 #   7. Criacao do GitHub Release com upload de:
 #        - cstk-<bare-version>.tar.gz
@@ -107,15 +109,17 @@ jobs:
         # Ref: docs/specs/panel-monorepo/tasks.md FASE 4.1
         #      contracts/serve-asset-selection.md §4 (EXPECTED = "cstk-panel-" + bare + ".tar.gz")
         # `git archive ... HEAD:panel` usa panel/ como raiz do arquivo, entao
-        # panel/.gitattributes (export-ignore de .claude/ e .github/) se aplica
-        # e package.json + package-lock.json ficam na raiz da arvore extraida
-        # (FR-010) sem passo adicional de copia/rename.
+        # package.json + package-lock.json ficam na raiz da arvore extraida
+        # (FR-010) sem passo adicional de copia/rename. .claude/ e .github/
+        # saem por pathspec de exclusao: regra de atributo no .gitattributes
+        # faz o validador de plugin do claude.ai recusar o marketplace.
         run: |
           set -eu
           BARE="${{ steps.tag.outputs.bare }}"
           mkdir -p dist
           git archive --format=tar.gz --prefix="cstk-panel-${BARE}/" \
-            -o "dist/cstk-panel-${BARE}.tar.gz" HEAD:panel
+            -o "dist/cstk-panel-${BARE}.tar.gz" HEAD:panel \
+            -- . ':(exclude).claude' ':(exclude).github'
           sha256sum "dist/cstk-panel-${BARE}.tar.gz" > "dist/cstk-panel-${BARE}.tar.gz.sha256"
 
       - name: Verify build artifacts

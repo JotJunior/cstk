@@ -1,11 +1,8 @@
-# SEM regras export-ignore/export-subst aqui: este arquivo se aplica aos
-# plugins do marketplace (plugins/*), e o validador de plugin do claude.ai
-# recusa qualquer .gitattributes aplicavel que altere o `git archive` (o
-# arquivo validado divergiria do instalado). A exclusao de .claude/ e
-# .github/ do pacote do painel vive em panel/.gitattributes, que e o que de
-# fato governa `git archive HEAD:panel` (FASE 4/release.yml). Sonda
-# empirica: `git archive HEAD:panel | tar t | grep -c '^\.claude/'` deve
-# dar 0.
+# Este arquivo vale para os plugins do marketplace (plugins/*). O validador de
+# plugin do claude.ai recusa qualquer .gitattributes aplicavel que altere o
+# `git archive`, entao aqui so pode haver regra de texto/fim de linha. A
+# exclusao de .claude/ e .github/ do pacote do painel e feita por pathspec no
+# proprio `git archive` do release.yml (FASE 4), nao por atributo.
 
 # Fim de linha LF em todo arquivo de texto (issue #255). Clone no Windows com
 # core.autocrlf=true (inclusive o clone do marketplace do plugin) converteria
