@@ -5,7 +5,9 @@
 # .gitattributes sem regra de archive; blobs identicos aos da origem; nada fora
 # do escopo (docs/, tests/...); idempotencia com --parent; historico linear;
 # guardas (manifesto ausente, source fora de ./plugins/, source ausente,
-# .gitattributes com export-*); uso invalido; arvore de trabalho intacta.
+# .gitattributes com export-*, source aninhado); --only (filtra manifesto e
+# pastas, repetivel, nome desconhecido/invalido); pasta nao referenciada pelo
+# manifesto nao viaja; uso invalido; arvore de trabalho intacta.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -168,6 +170,62 @@ scenario_origem_inexistente() {
   cd "$_r" || return 2
   assert_exit 1 sh "$BUILD" --source nao-existe || return 1
   assert_stderr_contains "origem invalida" || return 1
+}
+
+scenario_only_filtra_manifesto_e_pastas() {
+  _r=$(_mk_repo)
+  _c=$(_build "$_r" --source HEAD --only a) || { _error "build" "falhou"; return 2; }
+  _dirs=$(git -C "$_r" ls-tree --name-only "$_c:plugins" | tr '\n' ' ')
+  [ "$_dirs" = "a " ] || { _fail "pastas" "obtido: $_dirs"; return 1; }
+  _names=$(git -C "$_r" show "$_c:.claude-plugin/marketplace.json" | jq -c '[.plugins[].name]')
+  [ "$_names" = '["a"]' ] || { _fail "manifesto" "obtido: $_names"; return 1; }
+  _name=$(git -C "$_r" show "$_c:.claude-plugin/marketplace.json" | jq -r '.name')
+  [ "$_name" = "m" ] || { _fail "manifesto" "campos de topo perdidos"; return 1; }
+  [ "$(git -C "$_r" rev-parse "$_c:plugins/a")" = "$(git -C "$_r" rev-parse HEAD:plugins/a)" ] \
+    || { _fail "plugin" "plugins/a difere da origem"; return 1; }
+}
+
+scenario_only_repetivel_mantem_ordem_do_manifesto() {
+  _r=$(_mk_repo)
+  _c=$(_build "$_r" --source HEAD --only b --only a) || { _error "build" "falhou"; return 2; }
+  _names=$(git -C "$_r" show "$_c:.claude-plugin/marketplace.json" | jq -c '[.plugins[].name]')
+  [ "$_names" = '["a","b"]' ] || { _fail "manifesto" "obtido: $_names"; return 1; }
+}
+
+scenario_only_recusa_plugin_desconhecido() {
+  _r=$(_mk_repo)
+  cd "$_r" || return 2
+  assert_exit 1 sh "$BUILD" --source HEAD --only a --only zz || return 1
+  assert_stderr_contains "plugin nao listado em .claude-plugin/marketplace.json: zz" || return 1
+}
+
+scenario_only_recusa_nome_invalido() {
+  _r=$(_mk_repo)
+  cd "$_r" || return 2
+  assert_exit 2 sh "$BUILD" --source HEAD --only 'a b' || return 1
+  assert_exit 2 sh "$BUILD" --source HEAD --only '' || return 1
+}
+
+scenario_pasta_nao_referenciada_nao_viaja() {
+  _r=$(_mk_repo '{"name":"m","plugins":[{"name":"a","source":"./plugins/a"}]}')
+  _c=$(_build "$_r" --source HEAD) || { _error "build" "falhou"; return 2; }
+  _dirs=$(git -C "$_r" ls-tree --name-only "$_c:plugins" | tr '\n' ' ')
+  [ "$_dirs" = "a " ] || { _fail "pastas" "obtido: $_dirs"; return 1; }
+}
+
+scenario_recusa_source_aninhado() {
+  _r=$(_mk_repo '{"name":"m","plugins":[{"name":"x","source":"./plugins/a/skills"}]}')
+  cd "$_r" || return 2
+  assert_exit 1 sh "$BUILD" --source HEAD || return 1
+  assert_stderr_contains "source aninhado em ./plugins/" || return 1
+}
+
+scenario_export_em_plugin_excluido_nao_bloqueia() {
+  _r=$(_mk_repo)
+  printf 'x export-ignore\n' > "$_r/plugins/b/.gitattributes"
+  git -C "$_r" add -A && git -C "$_r" commit -q -m ga
+  _c=$(_build "$_r" --source HEAD --only a) || { _fail "build" "recusou plugin fora da branch"; return 1; }
+  [ -n "$_c" ] || return 1
 }
 
 run_all_scenarios "$0"

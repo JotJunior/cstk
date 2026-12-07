@@ -10,6 +10,12 @@
 #
 # Uso:
 #   build-marketplace-branch.sh --source <commit-ish> [--parent <commit-ish>]
+#                               [--only <plugin> ...]
+#
+# --only (repetivel) restringe a branch aos plugins nomeados: o
+# marketplace.json gerado so lista esses plugins e plugins/ so leva as pastas
+# deles. Sem --only, vao todos os plugins do manifesto. Em ambos os casos,
+# pasta de plugins/ que o manifesto nao referencia nao viaja.
 #
 # Imprime em stdout o sha do commit gerado. Nao faz push. Com --parent, o
 # commit novo descende dele (historico linear da branch); se a arvore gerada
@@ -25,15 +31,22 @@ _bm_fail() { printf 'build-marketplace-branch: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 SOURCE=""
 PARENT=""
+ONLY=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --source) [ "$#" -ge 2 ] || _bm_fail '--source exige valor' 2; SOURCE=$2; shift 2 ;;
     --parent) [ "$#" -ge 2 ] || _bm_fail '--parent exige valor' 2; PARENT=$2; shift 2 ;;
+    --only)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || _bm_fail '--only exige valor' 2
+      case "$2" in *[!A-Za-z0-9._-]*) _bm_fail "nome de plugin invalido: $2" 2 ;; esac
+      ONLY="${ONLY}${2}
+"
+      shift 2 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) _bm_fail "argumento desconhecido: $1" 2 ;;
   esac
 done
-[ -n "$SOURCE" ] || _bm_fail 'Uso: build-marketplace-branch.sh --source <commit-ish> [--parent <commit-ish>]' 2
+[ -n "$SOURCE" ] || _bm_fail 'Uso: build-marketplace-branch.sh --source <commit-ish> [--parent <commit-ish>] [--only <plugin> ...]' 2
 command -v jq >/dev/null 2>&1 || _bm_fail 'jq ausente no PATH' 2
 
 SRC=$(git rev-parse -q --verify "$SOURCE^{commit}") || _bm_fail "origem invalida: $SOURCE"
@@ -45,23 +58,48 @@ MANIFEST=.claude-plugin/marketplace.json
 git cat-file -e "$SRC:$MANIFEST" 2>/dev/null || _bm_fail "origem sem $MANIFEST"
 git cat-file -e "$SRC:plugins" 2>/dev/null || _bm_fail 'origem sem plugins/'
 
-# Todo plugin do manifesto precisa morar sob ./plugins/ e existir na origem —
-# senao a branch publicaria um marketplace apontando para pasta ausente.
-SOURCES=$(git show "$SRC:$MANIFEST" | jq -r '.plugins[].source | if type == "string" then . else "<nao-string>" end') \
+MANIFEST_JSON=$(git show "$SRC:$MANIFEST")
+printf '%s\n' "$MANIFEST_JSON" | jq -e '.plugins | type == "array"' >/dev/null 2>&1 \
   || _bm_fail "$MANIFEST invalido"
+
+# --only: todo nome pedido precisa existir no manifesto (erro de digitacao nao
+# pode publicar um marketplace vazio ou incompleto em silencio).
+if [ -n "$ONLY" ]; then
+  for _n in $ONLY; do
+    printf '%s\n' "$MANIFEST_JSON" | jq -e --arg n "$_n" 'any(.plugins[]; .name == $n)' >/dev/null \
+      || _bm_fail "plugin nao listado em $MANIFEST: $_n"
+  done
+  MANIFEST_JSON=$(printf '%s\n' "$MANIFEST_JSON" \
+    | jq --arg only "$ONLY" '($only | split("\n") | map(select(length > 0))) as $keep
+        | .plugins |= map(select(.name as $n | $keep | index($n)))')
+fi
+
+# Todo plugin do manifesto precisa ser uma pasta direta de ./plugins/ e existir
+# na origem — senao a branch publicaria um marketplace apontando para pasta
+# ausente.
+SOURCES=$(printf '%s\n' "$MANIFEST_JSON" | jq -r '.plugins[].source | if type == "string" then . else "<nao-string>" end')
 [ -n "$SOURCES" ] || _bm_fail "$MANIFEST sem plugins"
+PLUGIN_DIRS=""
 for _s in $SOURCES; do
+  case "$_s" in *..*) _bm_fail "source com '..': $_s" ;; esac
+  _d=${_s#./plugins/}
+  _d=${_d%/}
   case "$_s" in
     ./plugins/?*) ;;
     *) _bm_fail "source fora de ./plugins/: $_s" ;;
   esac
-  case "$_s" in *..*) _bm_fail "source com '..': $_s" ;; esac
-  git cat-file -e "$SRC:${_s#./}" 2>/dev/null || _bm_fail "source ausente na origem: $_s"
+  case "$_d" in */*) _bm_fail "source aninhado em ./plugins/: $_s" ;; esac
+  [ "$(git cat-file -t "$SRC:plugins/$_d" 2>/dev/null)" = tree ] || _bm_fail "source ausente na origem: $_s"
+  PLUGIN_DIRS="${PLUGIN_DIRS}${_d}
+"
 done
 
 # Nenhum .gitattributes da origem pode viajar com regra de archive: o validador
 # do claude.ai recusa (o arquivo validado divergiria do instalado).
-for _ga in $(git ls-tree -r --name-only "$SRC" -- .claude-plugin plugins | grep '\(^\|/\)\.gitattributes$' || true); do
+_ga_paths=.claude-plugin
+for _d in $PLUGIN_DIRS; do _ga_paths="$_ga_paths plugins/$_d"; done
+# shellcheck disable=SC2086
+for _ga in $(git ls-tree -r --name-only "$SRC" -- $_ga_paths | grep '\(^\|/\)\.gitattributes$' || true); do
   if git show "$SRC:$_ga" | grep -q 'export-'; then
     _bm_fail "regra export-* em $_ga"
   fi
@@ -82,9 +120,22 @@ README=$(printf '%s\n' \
   '' \
   "Source commit: $SRC" | git hash-object -w --stdin)
 
-ENTRIES=$(git ls-tree "$SRC" -- .claude-plugin plugins LICENSE THIRD-PARTY-NOTICES.md THIRD-PARTY-NOTICES.pt-BR.md)
-TREE=$(printf '%s\n100644 blob %s\t.gitattributes\n100644 blob %s\tREADME.md\n' \
-  "$ENTRIES" "$GITATTR" "$README" | git mktree)
+# plugins/: so as pastas referenciadas pelo manifesto (ja filtrado por --only).
+PLUGINS_TREE=$(for _d in $PLUGIN_DIRS; do git ls-tree "$SRC:plugins" -- "$_d"; done | git mktree)
+
+# .claude-plugin/: manifesto (reescrito so quando --only filtrou) + demais
+# arquivos da pasta como estao na origem.
+if [ -n "$ONLY" ]; then
+  MANIFEST_BLOB=$(printf '%s\n' "$MANIFEST_JSON" | git hash-object -w --stdin)
+else
+  MANIFEST_BLOB=$(git rev-parse "$SRC:$MANIFEST")
+fi
+CP_TREE=$( { git ls-tree "$SRC:.claude-plugin" | grep -v '	marketplace\.json$' || true
+             printf '100644 blob %s\tmarketplace.json\n' "$MANIFEST_BLOB"; } | git mktree)
+
+ENTRIES=$(git ls-tree "$SRC" -- LICENSE THIRD-PARTY-NOTICES.md THIRD-PARTY-NOTICES.pt-BR.md)
+TREE=$(printf '%s\n040000 tree %s\t.claude-plugin\n040000 tree %s\tplugins\n100644 blob %s\t.gitattributes\n100644 blob %s\tREADME.md\n' \
+  "$ENTRIES" "$CP_TREE" "$PLUGINS_TREE" "$GITATTR" "$README" | git mktree)
 
 if [ -n "$PARENT" ] && [ "$(git rev-parse "$PARENT^{tree}")" = "$TREE" ]; then
   printf '%s\n' "$PARENT"

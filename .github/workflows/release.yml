@@ -32,8 +32,8 @@
 #        - cstk-panel-<bare-version>.tar.gz          (mesma release, FR-011)
 #        - cstk-panel-<bare-version>.tar.gz.sha256
 #   8. Job `marketplace-branch` (so versao estavel, depois da release):
-#      `scripts/build-marketplace-branch.sh` monta a branch `marketplace` so
-#      com .claude-plugin/ + plugins/ + licencas e faz push — e a branch que
+#      `scripts/build-marketplace-branch.sh --only cstk` monta a branch
+#      `marketplace` so com .claude-plugin/ + plugins/cstk + licencas e faz push — e a branch que
 #      se submete ao claude.ai (o repositorio inteiro estoura o tempo de
 #      checagem do validador de plugin)
 #
@@ -184,9 +184,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   marketplace-branch:
-    # Branch `marketplace`: so .claude-plugin/ + plugins/ + licencas, para o
-    # validador de plugin do claude.ai (o repositorio inteiro estoura o tempo
-    # de checagem). Roda so depois da release publicada (testes verdes) e so
+    # Branch `marketplace`: so .claude-plugin/ + plugins/cstk + licencas, para
+    # o validador de plugin do claude.ai (o repositorio inteiro estoura o tempo
+    # de checagem). cstk-jira e cstk-language-go ficam fora (--only cstk):
+    # seguem instalaveis pela branch default. Roda so depois da release publicada (testes verdes) e so
     # em versao estavel — prerelease nao entra no canal de distribuicao.
     name: Publish marketplace branch
     needs: release
@@ -213,7 +214,7 @@ jobs:
             PARENT_ARGS="--parent refs/remotes/origin/marketplace"
           fi
           # shellcheck disable=SC2086
-          COMMIT=$(./scripts/build-marketplace-branch.sh --source "$GITHUB_SHA" $PARENT_ARGS)
+          COMMIT=$(./scripts/build-marketplace-branch.sh --source "$GITHUB_SHA" --only cstk $PARENT_ARGS)
           git push origin "$COMMIT:refs/heads/marketplace"
           {
             echo "## marketplace branch"
