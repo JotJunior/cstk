@@ -31,6 +31,11 @@
 #        - cli/install.sh                    (asset standalone, one-liner FR-005a)
 #        - cstk-panel-<bare-version>.tar.gz          (mesma release, FR-011)
 #        - cstk-panel-<bare-version>.tar.gz.sha256
+#   8. Job `marketplace-branch` (so versao estavel, depois da release):
+#      `scripts/build-marketplace-branch.sh` monta a branch `marketplace` so
+#      com .claude-plugin/ + plugins/ + licencas e faz push — e a branch que
+#      se submete ao claude.ai (o repositorio inteiro estoura o tempo de
+#      checagem do validador de plugin)
 #
 # Ambiente: ubuntu-latest. GNU tar do runner garante determinismo via
 # --sort=name + --mtime=@0 (caminho preferencial em scripts/build-release.sh).
@@ -176,4 +181,42 @@ jobs:
             cat "dist/cstk-${BARE}.tar.gz.sha256"
             cat "dist/cstk-panel-${BARE}.tar.gz.sha256"
             echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  marketplace-branch:
+    # Branch `marketplace`: so .claude-plugin/ + plugins/ + licencas, para o
+    # validador de plugin do claude.ai (o repositorio inteiro estoura o tempo
+    # de checagem). Roda so depois da release publicada (testes verdes) e so
+    # em versao estavel — prerelease nao entra no canal de distribuicao.
+    name: Publish marketplace branch
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # precisa de origin/marketplace como parent
+
+      - name: Build and push marketplace branch
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -eu
+          PARENT_ARGS=""
+          if git rev-parse -q --verify refs/remotes/origin/marketplace >/dev/null; then
+            PARENT_ARGS="--parent refs/remotes/origin/marketplace"
+          fi
+          # shellcheck disable=SC2086
+          COMMIT=$(./scripts/build-marketplace-branch.sh --source "$GITHUB_SHA" $PARENT_ARGS)
+          git push origin "$COMMIT:refs/heads/marketplace"
+          {
+            echo "## marketplace branch"
+            echo "- commit: \`$COMMIT\` (source \`$GITHUB_SHA\`)"
+            echo "- arquivos: $(git ls-tree -r --name-only "$COMMIT" | wc -l)"
           } >> "$GITHUB_STEP_SUMMARY"

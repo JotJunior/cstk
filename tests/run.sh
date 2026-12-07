@@ -216,6 +216,12 @@ _is_internal_test() {
       # tratamento de test_validate-plugin-manifests.sh). FASE 5.1-5.3 de
       # panel-monorepo (FR-015/FR-016).
       return 0 ;;
+    test_build-marketplace-branch.sh)
+      # Cobre scripts/build-marketplace-branch.sh (top-level scripts/, fora
+      # da convencao cli/lib | skills/*/scripts — mesmo tratamento de
+      # test_measure-orchestrator-prompts.sh). Existence-guarded.
+      [ -f "$REPO_ROOT/scripts/build-marketplace-branch.sh" ] && return 0
+      return 1 ;;
     test_measure-orchestrator-prompts.sh)
       # Cobre scripts/measure-orchestrator-prompts.sh (top-level scripts/,
       # fora da convencao cli/lib | skills/*/scripts — mesmo tratamento de
