@@ -25,16 +25,31 @@ export function fmtDur(sec: number | null | undefined): string {
   return `${h}h ${String(rm).padStart(2, '0')}m`;
 }
 
+/** Escalas de `fmtTokens`, da maior para a menor (casas decimais por unidade). */
+const TOKEN_UNITS: ReadonlyArray<{ div: number; suffix: string; digits: number }> = [
+  { div: 1_000_000_000, suffix: 'G', digits: 2 },
+  { div: 1_000_000, suffix: 'M', digits: 2 },
+  { div: 1_000, suffix: 'K', digits: 1 },
+];
+
 /**
- * Contagem de tokens compacta: "812" | "12.3k" | "4.06M".
+ * Contagem de tokens compacta: "812" | "12.3K" | "4.06M" | "5.1G".
+ * Zeros a direita sao removidos ("5.10G" → "5.1G"). Quando o arredondamento
+ * chega a 1000 da unidade, sobe para a proxima (999_999_999 → "1G", nunca
+ * "1000M"). Acima de G o valor continua em G ("5100G").
  * `null` → "—" (nunca "0": ausencia de medicao nao e consumo zero —
  * Principio III; ver AgentUsageRollup em @cstk-panel/shared-types).
  */
 export function fmtTokens(n: number | null | undefined): string {
   if (n == null) return '—';
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2).replace(/\.?0+$/, '') + 'M';
-  if (n >= 1_000) return (n / 1000).toFixed(1).replace('.0', '') + 'k';
-  return new Intl.NumberFormat('pt-BR').format(n);
+  let i = TOKEN_UNITS.findIndex((u) => Math.abs(n) >= u.div);
+  if (i < 0) return new Intl.NumberFormat('pt-BR').format(n);
+  let fixed = (n / TOKEN_UNITS[i]!.div).toFixed(TOKEN_UNITS[i]!.digits);
+  if (i > 0 && Math.abs(Number(fixed)) >= 1000) {
+    i -= 1;
+    fixed = (n / TOKEN_UNITS[i]!.div).toFixed(TOKEN_UNITS[i]!.digits);
+  }
+  return fixed.replace(/\.0+$|(\.\d*?)0+$/, '$1') + TOKEN_UNITS[i]!.suffix;
 }
 
 /** Duracao a partir de milissegundos (agent_duration_ms do schema v10). */
