@@ -5,6 +5,31 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.30.1] - 2026-12-08
+
+O painel parava a contagem de tokens na faixa `M`: 5,1 bilhoes de tokens
+apareciam como `5100M`. A release tambem publica a retirada das regras
+`export-*` dos `.gitattributes`, que faziam o validador de plugin do claude.ai
+recusar o marketplace.
+
+### Fixed
+
+- **Tokens do painel em K/M/G.** `fmtTokens` (`panel/apps/web/src/lib/format.ts`)
+  ganha a faixa `G` (>= 1 bilhao, 2 casas), o sufixo de milhar passa a `K`
+  maiusculo (era `k`), zeros a direita sao removidos (`5.10G` -> `5.1G`) e o
+  valor sobe de unidade quando o arredondamento chega a 1000 (`999.999.999` ->
+  `1G`, antes `1000M`; `999.960` -> `1M`, antes `1000k`). Acima de G o valor
+  segue em G. Casos novos em `panel/apps/web/src/lib/agent-usage.test.ts`
+  (PR #279).
+- **Nenhuma regra `export-ignore`/`export-subst` nos `.gitattributes`.** O
+  validador de plugin do claude.ai recusa `.gitattributes` aplicavel ao plugin
+  que altere o `git archive`. Saem as regras `panel/.claude`/`panel/.github`
+  do `.gitattributes` da raiz (PR #275) e o `panel/.gitattributes` inteiro
+  (PR #276); o `release.yml` passa a excluir `.claude/` e `.github/` do pacote
+  do painel por pathspec no proprio `git archive HEAD:panel`. Efeito colateral:
+  o tarball "Source code" gerado pelo GitHub passa a incluir `panel/.claude/` e
+  `panel/.github/`.
+
 ## [10.30.0] - 2026-12-06
 
 O `docs/README.md` gerado pelo `cstk-index` so servia a quem ja sabia qual
@@ -9769,6 +9794,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.30.1]: https://github.com/JotJunior/cstk/releases/tag/v10.30.1
 [10.30.0]: https://github.com/JotJunior/cstk/releases/tag/v10.30.0
 [10.29.0]: https://github.com/JotJunior/cstk/releases/tag/v10.29.0
 [10.28.0]: https://github.com/JotJunior/cstk/releases/tag/v10.28.0
