@@ -39,10 +39,15 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 `eval_noninteractive-tier.sh` e `eval_roadmap-wave-frontier.sh` guardam o
 exit do `claude -p`. Quando as asserções falham e o `claude -p` não saiu com
 0, o eval sai `2` (`RESULT|...|nao-avaliavel`): a execução headless não
-terminou bem, então a falha não prova desobediência. Desde o Claude Code
-2.1.337 isso inclui o exit 1 com `is_error: true` de uma ação que o auto mode
-não conseguiu checar (issue #267). Asserções que passam continuam
-`conforme`, qualquer que seja o exit.
+terminou bem, então a falha não prova desobediência. Vale para qualquer
+código diferente de 0; uma das causas é o exit 1 com `is_error: true` de uma
+ação que o auto mode não conseguiu checar, desde o Claude Code 2.1.337 (issue
+#267). `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` só mantém `is_error`
+falso e não garante exit 0. A 2.1.339 fez o auto mode perguntar em mais casos
+quando o check não roda; verificado na 2.1.340 (issue #278), uma execução sem
+host de permissão não fica esperando resposta, então os evals não precisam de
+timeout por isso. Asserções que passam continuam `conforme`, qualquer que
+seja o exit.
 
 ## Cenario 9 manual: clarify ponta a ponta com precedente (`clarify-precedent-source`)
 

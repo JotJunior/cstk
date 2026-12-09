@@ -3,7 +3,8 @@
 # terminou bem" de divergencia (issue #267).
 #
 # Desde o Claude Code 2.1.337, `claude -p` sai com exit 1 (is_error: true)
-# quando o auto mode nao conseguiu checar uma acao. Um `claude` falso no PATH
+# quando o auto mode nao conseguiu checar uma acao; e uma das causas de exit
+# != 0, nao a unica (issue #278, verificado na 2.1.340). Um `claude` falso no PATH
 # simula os dois desfechos sem gastar tokens: com exit 1 e asserções falhando,
 # o eval sai 2 (nao avaliavel); com exit 0 e as mesmas asserções falhando,
 # sai 1 (divergencia), como antes.
@@ -33,6 +34,7 @@ scenario_exit1_do_claude_vira_nao_avaliavel() {
   [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_noninteractive-tier|nao-avaliavel" || return 1
   assert_stdout_contains "2.1.337" || return 1
+  assert_stdout_contains "Uma das causas possiveis" || return 1
 }
 
 scenario_exit0_com_falha_segue_divergente() {

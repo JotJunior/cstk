@@ -102,12 +102,25 @@ you can review the route, instead of blindly trusting the chain of steps.
   before closing the interrupted wave and continuing the same stage. The
   `SessionStart` hook shows the same notice. It is a hint, not proof: a long
   background command leaves the wave without tool calls for just as long.
-- **Headless runs (`claude -p`) can end with exit 1** (issue #267): since
-  Claude Code 2.1.337, `claude -p` and SDK runs end with `is_error: true`
-  and exit 1 when auto mode could not check an action; up to 2.1.336 they
-  ended with exit 0. `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` turns
-  this off, but it hides exactly the actions nobody checked, so keep the
-  default and read the log. The exit code does not say how the run ended:
+- **Headless runs (`claude -p`) can end with exit 1** (issues #267, #278):
+  since Claude Code 2.1.337, `claude -p` and SDK runs end with
+  `is_error: true` and exit 1 when auto mode could not check an action; up
+  to 2.1.336 they ended with exit 0. `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`
+  only keeps `is_error` false in a `success` result: per the official env
+  var reference, `claude -p` can still exit 1 when the safety check does
+  not run for the session. It also hides exactly the actions nobody
+  checked, so keep the default and read the log. 2.1.339 made auto mode ask
+  instead of refusing in more cases when the check can't run; the changelog
+  does not say what that means in `claude -p`, and the headless docs say a
+  run with no permission host (no `--permission-prompt-tool`, no SDK
+  `canUseTool`) does not wait for an answer. Checked on 2.1.340
+  (2026-12-08): with the check working the run exits 0; a failed check could
+  not be provoked, because the server-configured classifier model takes
+  priority over `CLAUDE_CODE_AUTO_MODE_MODEL`. On that version, a session
+  with `CLAUDE_CODE_AUTO_MODE_SERVER=0` prints that the built-in check ends
+  by January 15, 2027 and that actions needing a check won't run after
+  that: do not set it for headless runs. The exit code does not say how the
+  run ended:
   read the state (`state-rw.sh get --state-dir <SD> --field
   '.execution.status'`). If the session ended in the middle of a wave, the
   recovery is the same as closing the terminal mid-wave (previous item).
