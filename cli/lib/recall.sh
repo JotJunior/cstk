@@ -201,7 +201,7 @@ USO:
   cstk recall --precedents "<pergunta>" [--limit N] [--max-bytes N]
               [--min-similarity F] [--db PATH]
   cstk recall --ingest --state-dir DIR [--db PATH]
-  cstk recall --reindex [--states-root DIR] [--db PATH]
+  cstk recall --reindex [--states-root DIR] [--db PATH] [--dry-run] [--purge-orphans]
   cstk recall --list-memories [--project P] [--db PATH]
 
 MODO BUSCA (default):
@@ -252,8 +252,16 @@ MODO INGESTAO (--ingest):
   --db PATH          indice destino
 
 MODO RECONSTRUCAO (--reindex):
-  --states-root DIR  raiz para varrer state.json/state-history (default: descoberta)
+  Reconstroi num arquivo temporario e so entao troca; o indice atual nunca e
+  apagado antes. Mantem do indice atual: as features cujo state nao existe
+  mais no disco (worktree removida) e as tabelas gravadas pelos hooks
+  (loose_usage, plan_usage). Backup do anterior em <db>.pre-reindex-<ts>.bak
+  (os 3 mais recentes). Falha em qualquer carga = aborta, indice intacto.
+  --states-root DIR  raiz para varrer state.json/state.db (default: $HOME)
   --db PATH          indice destino
+  --dry-run          mostra o que seria reconstruido e mantido; nao altera nada
+  --purge-orphans    descarta as features sem state no disco (as tabelas dos
+                     hooks continuam mantidas)
 
 MODO LISTAGEM DE MEMORIAS (--list-memories):
   Lista slug + description de memorias indexadas; sem body completo.
@@ -3714,14 +3722,173 @@ $_pq_entry"; fi
 # descartavel). Idempotente: rodar de novo nao muda a contagem.
 # ==========================================================================
 
+# --------------------------------------------------------------------------
+# Classificacao das tabelas do indice para o --reindex.
+#
+# O indice NAO e inteiramente derivado: desde o schema v13/v14 ha tabelas
+# gravadas direto pelos hooks (dado PRIMARIO, sem outra copia). E o estado de
+# uma feature pode nao existir mais no disco (worktree removida antes do
+# session end preservar, `git worktree remove` cru, copia manual fora do
+# layout .claude/). Por isso o --reindex nunca apaga o indice: reconstroi num
+# arquivo temporario, carrega o que nao veio do disco e troca atomicamente.
+#
+#   DERIVED  : reconstruidas do state.json/state.db; carregadas do indice
+#              anterior so para (project, feature) sem estado encontrado
+#              (orfas), salvo --purge-orphans.
+#   PRIMARY  : gravadas pelos hooks; SEMPRE carregadas do indice anterior.
+#   memories : reconstruidas dos .md (fonte canonica; memoria apagada some).
+#   knowledge_fts : linhas das orfas carregadas junto (type != memory).
+#
+# Tabela nova no schema PRECISA entrar numa destas listas — gateado por
+# tests/cstk/test_recall.sh::scenario_reindex_tabelas_classificadas.
+RECALL_REINDEX_DERIVED_TABLES="decisions blocks retros skills executions waves alert_signals tasks events suggestions wave_model_usage"
+RECALL_REINDEX_PRIMARY_TABLES="loose_usage plan_usage"
+RECALL_REINDEX_REBUILT_TABLES="memories knowledge_fts schema_meta"
+RECALL_REINDEX_BACKUPS_KEPT=3
+
+# _recall_rx_sql DB SQL -> executa SQL (escrita) com .bail; stderr capturado
+# em _RX_SQL_ERR. Retorna o exit do sqlite3 (nao engole erro, ao contrario de
+# recall_run_sql: o --reindex precisa saber se a carga falhou).
+_recall_rx_sql() {
+  _RX_SQL_ERR=$(printf '%s\n' "$2" \
+    | sqlite3 -bail -cmd '.timeout 5000' -- "$1" 2>&1 >/dev/null) && return 0
+  return 1
+}
+
+# _recall_rx_cols DB TABLE -> imprime as colunas de TABLE (uma por linha).
+# Tabela ausente => saida vazia.
+_recall_rx_cols() {
+  recall_query_sql "$1" "SELECT name FROM pragma_table_info('$(sql_escape "$2")');"
+}
+
+# _recall_rx_common_cols NEW OLD TABLE WITH_ID -> imprime a lista SQL
+# "c1","c2",... das colunas presentes em AMBOS (o indice anterior pode ter
+# schema mais antigo). WITH_ID=0 omite a coluna id (AUTOINCREMENT novo).
+_recall_rx_common_cols() {
+  _rcc_old=$(_recall_rx_cols "$2" "$3")
+  [ -n "$_rcc_old" ] || return 0
+  _rcc_list=""
+  for _rcc_c in $(_recall_rx_cols "$1" "$3"); do
+    [ "$_rcc_c" = "id" ] && [ "$4" = "0" ] && continue
+    if printf '%s\n' "$_rcc_old" | grep -qx -- "$_rcc_c"; then
+      _rcc_list="${_rcc_list:+$_rcc_list,}\"$_rcc_c\""
+    fi
+  done
+  printf '%s' "$_rcc_list"
+}
+
+# _recall_rx_has_cols LIST COL... -> 0 se todas as COLs estao em LIST.
+_recall_rx_has_cols() {
+  _rhc_list="$1"; shift
+  for _rhc_c in "$@"; do
+    case ",$_rhc_list," in *",\"$_rhc_c\","*) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
+# recall_reindex_carry_orphans NEW OLD -> copia de OLD para NEW as linhas
+# DERIVED + FTS das (project, feature) orfas: nenhuma linha em NEW com o mesmo
+# (project, feature) E nenhum execution_id em comum com NEW (o execution_id e
+# estavel entre versoes da derivacao de nome; sem esse cruzamento, uma mudanca
+# na derivacao de project/feature ressuscitaria a feature com o nome antigo).
+# Imprime uma linha "project/feature" por orfa preservada. Retorna != 0 em
+# falha de SQL (mensagem em _RX_SQL_ERR).
+recall_reindex_carry_orphans() {
+  _rco_new="$1"; _rco_old="$2"
+  _rco_found=""; _rco_prev=""; _rco_ins=""
+  for _rco_t in $RECALL_REINDEX_DERIVED_TABLES; do
+    _rco_found="${_rco_found:+$_rco_found UNION }SELECT project, feature FROM main.$_rco_t"
+    _rco_cols=$(_recall_rx_common_cols "$_rco_new" "$_rco_old" "$_rco_t" 0)
+    _recall_rx_has_cols "$_rco_cols" project feature execution_id || continue
+    _rco_prev="${_rco_prev:+$_rco_prev UNION }SELECT project, feature, execution_id FROM prev.$_rco_t"
+    _rco_ins="${_rco_ins}INSERT OR IGNORE INTO main.$_rco_t($_rco_cols) SELECT $_rco_cols FROM prev.$_rco_t WHERE (project, feature) IN (SELECT project, feature FROM temp.rx_orphans);
+"
+  done
+  # Indice anterior sem nenhuma tabela derivada reconhecivel (ex.: schema
+  # pt-BR pre-v7): nada a carregar.
+  [ -n "$_rco_prev" ] || return 0
+  _rco_fts=$(_recall_rx_common_cols "$_rco_new" "$_rco_old" knowledge_fts 0)
+  if _recall_rx_has_cols "$_rco_fts" type project feature; then
+    _rco_ins="${_rco_ins}INSERT INTO main.knowledge_fts($_rco_fts) SELECT $_rco_fts FROM prev.knowledge_fts WHERE type <> 'memory' AND (project, feature) IN (SELECT project, feature FROM temp.rx_orphans);
+"
+  fi
+  printf '%s\n' "ATTACH DATABASE '$(sql_escape "$_rco_old")' AS prev;
+CREATE TEMP TABLE rx_found_pf AS $_rco_found;
+CREATE TEMP TABLE rx_found_exec AS SELECT DISTINCT execution_id FROM main.executions WHERE execution_id NOT IN ('', '-') UNION SELECT DISTINCT execution_id FROM main.waves WHERE execution_id NOT IN ('', '-');
+CREATE TEMP TABLE rx_prev AS $_rco_prev;
+CREATE TEMP TABLE rx_orphans AS
+  SELECT DISTINCT project, feature FROM temp.rx_prev p
+   WHERE NOT EXISTS (SELECT 1 FROM temp.rx_found_pf f WHERE f.project = p.project AND f.feature = p.feature)
+  EXCEPT
+  SELECT project, feature FROM temp.rx_prev WHERE execution_id IN (SELECT execution_id FROM temp.rx_found_exec);
+BEGIN;
+$_rco_ins
+COMMIT;
+.mode list
+SELECT project || '/' || feature FROM temp.rx_orphans ORDER BY 1;" \
+    | sqlite3 -bail -cmd '.timeout 5000' -- "$_rco_new" 2>"$_rco_new.err"
+  _rco_rc=$?
+  _RX_SQL_ERR=$(cat -- "$_rco_new.err" 2>/dev/null) || _RX_SQL_ERR=""
+  rm -f -- "$_rco_new.err" 2>/dev/null || :
+  return "$_rco_rc"
+}
+
+# recall_reindex_carry_primary NEW OLD -> copia de OLD para NEW todas as
+# linhas das tabelas PRIMARY (id preservado: plan_usage le "a ultima linha"
+# por id). Chamado o mais perto possivel da troca, para encurtar a janela em
+# que um hook grava no indice anterior. Imprime "<tabela> <linhas>".
+recall_reindex_carry_primary() {
+  _rcp_sql="ATTACH DATABASE '$(sql_escape "$2")' AS prev;
+BEGIN;"
+  _rcp_report=""
+  for _rcp_t in $RECALL_REINDEX_PRIMARY_TABLES; do
+    _rcp_cols=$(_recall_rx_common_cols "$1" "$2" "$_rcp_t" 1)
+    [ -n "$_rcp_cols" ] || continue
+    _rcp_sql="$_rcp_sql
+INSERT OR IGNORE INTO main.$_rcp_t($_rcp_cols) SELECT $_rcp_cols FROM prev.$_rcp_t;"
+    _rcp_report="${_rcp_report:+$_rcp_report UNION ALL }SELECT '$_rcp_t', count(*) FROM main.$_rcp_t"
+  done
+  [ -n "$_rcp_report" ] || return 0
+  printf '%s\n' "$_rcp_sql
+COMMIT;
+.mode list
+.separator ' '
+$_rcp_report;" | sqlite3 -bail -cmd '.timeout 5000' -- "$1" 2>"$1.err"
+  _rcp_rc=$?
+  _RX_SQL_ERR=$(cat -- "$1.err" 2>/dev/null) || _RX_SQL_ERR=""
+  rm -f -- "$1.err" 2>/dev/null || :
+  return "$_rcp_rc"
+}
+
+# recall_reindex_prune_backups DB -> mantem so os RECALL_REINDEX_BACKUPS_KEPT
+# backups pre-reindex mais recentes (nome com timestamp ordenavel).
+recall_reindex_prune_backups() {
+  _rpb_n=0
+  # shellcheck disable=SC2012 # nomes controlados (timestamp numerico)
+  for _rpb_f in $(ls -1 -- "$1".pre-reindex-*.bak 2>/dev/null | sort -r); do
+    _rpb_n=$((_rpb_n + 1))
+    [ "$_rpb_n" -le "$RECALL_REINDEX_BACKUPS_KEPT" ] && continue
+    rm -f -- "$_rpb_f" 2>/dev/null || :
+  done
+}
+
+# _recall_rx_discard TMP -> remove o indice temporario e seus sidecars.
+_recall_rx_discard() {
+  rm -f -- "$1" "$1-wal" "$1-shm" "$1.err" 2>/dev/null || :
+}
+
 recall_mode_reindex() {
   _rx_states_root=""
   _rx_db_flag=""
+  _rx_dry_run=0
+  _rx_purge=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --reindex) ;;
       --states-root) shift; _rx_states_root="${1:-}" ;;
       --db) shift; _rx_db_flag="${1:-}" ;;
+      --dry-run) _rx_dry_run=1 ;;
+      --purge-orphans) _rx_purge=1 ;;
       -h|--help) recall_usage; return "$RECALL_EXIT_OK" ;;
       *) log_error "recall --reindex: flag invalida: $1"; return "$RECALL_EXIT_USAGE" ;;
     esac
@@ -3747,10 +3914,15 @@ recall_mode_reindex() {
     return "$RECALL_EXIT_OK"
   fi
 
-  # Recria do zero (indice descartavel): apaga o arquivo e re-aplica schema.
-  rm -f -- "$_rx_db" "$_rx_db-wal" "$_rx_db-shm" 2>/dev/null || :
+  # NUNCA apaga o indice vivo: reconstroi num temporario no MESMO diretorio
+  # (o mv final e atomico so dentro do mesmo filesystem). O indice vivo fica
+  # intacto ate a troca; qualquer falha antes dela descarta so o temporario.
+  _rx_live="$_rx_db"
+  _rx_db="$_rx_live.reindex-$$"
+  _recall_rx_discard "$_rx_db"
   recall_apply_schema "$_rx_db" || {
-    log_warn "recall: falha ao recriar schema em $_rx_db; reindex pulado"
+    _recall_rx_discard "$_rx_db"
+    log_warn "recall: falha ao criar schema em $_rx_db; reindex pulado (indice atual intacto)"
     return "$RECALL_EXIT_OK"
   }
   recall_normalize_db_perms "$_rx_db"
@@ -3770,12 +3942,18 @@ recall_mode_reindex() {
   # IMPORTANTE: `find` sobre uma raiz ampla (ex: HOME default) sai com status
   # !=0 ao bater em diretorios sem permissao, MESMO tendo impresso matches
   # validos no stdout. Usar `|| _rx_states=""` aqui descartava esses matches —
-  # e como o reindex apaga o db ANTES de repopular, o indice terminava VAZIO
-  # (perda de dados). `|| :` preserva o stdout ja capturado pela command-subst.
+  # e o indice terminava VAZIO (perda de dados). `|| :` preserva o stdout ja
+  # capturado pela command-subst.
+  # session-state-backup/<sessao>/{feature-00c-state/<short>,agente-00c-state}/
+  # e onde o `cstk session end` preserva o state da worktree quando o checkout
+  # principal ja tem um com o mesmo nome (session.sh _session_preserve_one):
+  # mesma ancora .claude/, mesmo layout abaixo dela.
   _rx_states=$(find "$_rx_states_root" \
       -type f -name 'state.json' \
       \( -path '*/.claude/feature-00c-state/*/state.json' \
-         -o -path '*/.claude/agente-00c-state/state.json' \) \
+         -o -path '*/.claude/agente-00c-state/state.json' \
+         -o -path '*/.claude/session-state-backup/*/feature-00c-state/*/state.json' \
+         -o -path '*/.claude/session-state-backup/*/agente-00c-state/state.json' \) \
       2>/dev/null) || :
 
   # Paridade de backend (FR-010, contract recall-rounds.md Mudanca 2):
@@ -3788,7 +3966,9 @@ recall_mode_reindex() {
   _rx_dbs=$(find "$_rx_states_root" \
       -type f -name 'state.db' \
       \( -path '*/.claude/feature-00c-state/*/state.db' \
-         -o -path '*/.claude/agente-00c-state/state.db' \) \
+         -o -path '*/.claude/agente-00c-state/state.db' \
+         -o -path '*/.claude/session-state-backup/*/feature-00c-state/*/state.db' \
+         -o -path '*/.claude/session-state-backup/*/agente-00c-state/state.db' \) \
       2>/dev/null) || :
   if [ -n "$_rx_dbs" ]; then
     _rx_OLDIFS="$IFS"; IFS='
@@ -3841,6 +4021,71 @@ recall_mode_reindex() {
     "${RECALL_TOTAL_EXEC:-0}" "${RECALL_TOTAL_WAVE:-0}" "${RECALL_TOTAL_ALERT:-0}" \
     "${RECALL_TOTAL_TASK:-0}" "${RECALL_TOTAL_EVENT:-0}" "${RECALL_TOTAL_MEMORY:-0}" \
     "${RECALL_TOTAL_SUGGESTION:-0}" "${RECALL_TOTAL_WAVE_MODEL:-0}"
+
+  # Carga do que NAO veio do disco. Qualquer falha descarta so o temporario e
+  # aborta com o indice atual intacto (fail-closed: perder historico e pior
+  # que nao reindexar).
+  if [ -f "$_rx_live" ]; then
+    if [ "$_rx_purge" = "1" ]; then
+      log_warn "recall --reindex: --purge-orphans: features sem state no disco NAO serao preservadas"
+    else
+      _rx_orphans=$(recall_reindex_carry_orphans "$_rx_db" "$_rx_live") || {
+        _recall_rx_discard "$_rx_db"
+        log_error "recall --reindex: falha ao carregar do indice atual as features sem state no disco: ${_RX_SQL_ERR:-erro desconhecido}"
+        log_error "recall --reindex: indice atual INTACTO ($_rx_live); nada foi trocado. Para reconstruir do zero mesmo assim, mova o indice para outro lugar antes."
+        return 1
+      }
+      _rx_n_orph=$(printf '%s\n' "$_rx_orphans" | grep -c .) || :
+      printf 'preserved: %d features sem state no disco (mantidas do indice atual)\n' "${_rx_n_orph:-0}"
+      [ -n "$_rx_orphans" ] && printf '%s\n' "$_rx_orphans" | sed 's/^/  /'
+    fi
+  fi
+
+  _rx_bak=""
+  if [ -f "$_rx_live" ] && [ "$_rx_dry_run" != "1" ]; then
+    _rx_bak="$_rx_live.pre-reindex-$(date -u +%Y%m%d%H%M%S).bak"
+    if ! printf ".backup '%s'\n" "$_rx_bak" | sqlite3 -bail -cmd '.timeout 5000' -- "$_rx_live" >/dev/null 2>&1; then
+      rm -f -- "$_rx_bak" 2>/dev/null || :
+      _recall_rx_discard "$_rx_db"
+      log_error "recall --reindex: falha ao gravar o backup $_rx_bak; indice atual INTACTO, nada foi trocado"
+      return 1
+    fi
+    chmod 600 -- "$_rx_bak" 2>/dev/null || :
+  fi
+
+  # Tabelas PRIMARY por ultimo: encurta a janela em que um hook grava no
+  # indice atual depois da copia (o que cair nela fica no backup).
+  if [ -f "$_rx_live" ]; then
+    _rx_primary=$(recall_reindex_carry_primary "$_rx_db" "$_rx_live") || {
+      _recall_rx_discard "$_rx_db"
+      log_error "recall --reindex: falha ao carregar do indice atual as tabelas gravadas pelos hooks: ${_RX_SQL_ERR:-erro desconhecido}"
+      log_error "recall --reindex: indice atual INTACTO ($_rx_live); nada foi trocado"
+      return 1
+    }
+    [ -n "$_rx_primary" ] && printf '%s\n' "$_rx_primary" | sed 's/^/kept: /; s/$/ linhas (gravadas pelos hooks, sem outra fonte)/'
+  fi
+
+  if [ "$_rx_dry_run" = "1" ]; then
+    _recall_rx_discard "$_rx_db"
+    printf 'dry-run: indice atual nao foi alterado (%s)\n' "$_rx_live"
+    return "$RECALL_EXIT_OK"
+  fi
+
+  # Troca: temporario consolidado (sem -wal pendente) substitui o vivo. O -wal
+  # e o -shm do indice anterior saem ANTES do mv: aplicados ao arquivo novo
+  # corromperiam o indice.
+  printf 'PRAGMA wal_checkpoint(TRUNCATE);\n' | sqlite3 -cmd '.timeout 5000' -- "$_rx_db" >/dev/null 2>&1 || :
+  rm -f -- "$_rx_db-wal" "$_rx_db-shm" "$_rx_live-wal" "$_rx_live-shm" 2>/dev/null || :
+  if ! mv -f -- "$_rx_db" "$_rx_live" 2>/dev/null; then
+    _recall_rx_discard "$_rx_db"
+    log_error "recall --reindex: falha ao substituir $_rx_live${_rx_bak:+ (backup do anterior: $_rx_bak)}"
+    return 1
+  fi
+  recall_normalize_db_perms "$_rx_live"
+  if [ -n "$_rx_bak" ]; then
+    recall_reindex_prune_backups "$_rx_live"
+    printf 'backup: %s\n' "$_rx_bak"
+  fi
   return "$RECALL_EXIT_OK"
 }
 
