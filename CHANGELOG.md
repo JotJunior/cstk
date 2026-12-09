@@ -5,6 +5,51 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.31.0] - 2026-12-09
+
+O `cstk recall --reindex` apagava o `knowledge.db` antes de reconstruir e so
+repunha o que achava em `state.json`/`state.db` no disco. Duas coisas nao tem
+outra copia e se perdiam: as tabelas `loose_usage` e `plan_usage`, gravadas
+direto pelos hooks desde o schema v13/v14, e o historico de features cujo
+state sumiu do disco (worktree removida sem `cstk session end`). Num caso real,
+um `--reindex` teria apagado 31 de 34 features de um projeto e as 8.344 linhas
+de `plan_usage`.
+
+### Fixed
+
+- **`--reindex` nunca apaga o indice antes de reconstruir.** Monta o indice
+  novo em `<db>.reindex-<pid>` no mesmo diretorio e so troca no fim (`mv`).
+  Falha em qualquer carga descarta so o temporario e sai com exit 1, indice
+  atual intacto (`cli/lib/recall.sh` `recall_mode_reindex`).
+- **Features sem state no disco sao mantidas.** As linhas de
+  `(project, feature)` que nao vieram do disco sao copiadas do indice atual
+  (todas as tabelas derivadas + `knowledge_fts`, menos memorias). Uma
+  execucao achada no disco com outro nome (mesmo `execution_id`) nao
+  ressuscita com o nome antigo; feature achada no disco continua reconstruida
+  so a partir dele (`recall_reindex_carry_orphans`).
+- **`loose_usage` e `plan_usage` sao sempre mantidas**, com `id` preservado
+  (`recall_reindex_carry_primary`).
+- **Varre `.claude/session-state-backup/`**, onde o `cstk session end` guarda o
+  state quando o checkout principal ja tem um com o mesmo nome. Antes esse
+  state ficava invisivel ao `--reindex`.
+- **Documentacao**: `docs/cstk-recall.md` (+ pt-BR) e o comentario do
+  `bash-guard.sh` deixam de chamar o indice de descartavel.
+
+### Added
+
+- **`cstk recall --reindex --dry-run`**: mostra o que seria reconstruido e
+  mantido (lista das features sem state no disco, linhas das tabelas dos
+  hooks) sem alterar nada.
+- **`cstk recall --reindex --purge-orphans`**: descarta as features sem state
+  no disco; as tabelas dos hooks continuam mantidas.
+- **Backup automatico** do indice anterior em
+  `<db>.pre-reindex-<timestamp>.bak` (permissao 600; os 3 mais recentes).
+- **Classificacao das tabelas** (`RECALL_REINDEX_DERIVED_TABLES`,
+  `RECALL_REINDEX_PRIMARY_TABLES`, `RECALL_REINDEX_REBUILT_TABLES`), gateada
+  por `scenario_reindex_tabelas_classificadas`: tabela nova no schema que nao
+  entrar numa das listas quebra o teste.
+- 10 cenarios novos em `tests/cstk/test_recall.sh` (`scenario_reindex_*`).
+
 ## [10.30.2] - 2026-12-08
 
 A documentacao dizia que `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`
@@ -9826,6 +9871,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.31.0]: https://github.com/JotJunior/cstk/releases/tag/v10.31.0
 [10.30.2]: https://github.com/JotJunior/cstk/releases/tag/v10.30.2
 [10.30.1]: https://github.com/JotJunior/cstk/releases/tag/v10.30.1
 [10.30.0]: https://github.com/JotJunior/cstk/releases/tag/v10.30.0

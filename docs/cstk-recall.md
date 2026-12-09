@@ -21,11 +21,22 @@ and `events`. Metrics such as human latency, clarify-rate, and model mix are
 (read-only dashboard). The 4 original textual tables
 (`decisions`/`bloqueios`/`retros`/`skills`) remain unchanged.
 
-The index is purely **derived** — the transactional `state.json` remains the
-source of truth, intact and off the critical path (ingestion reads it in
-**read-only** mode, never writes). The whole database is disposable: it can be
-rebuilt at any time via `--reindex` from the existing
-`state.json`/`state-history`.
+The transactional `state.json`/`state.db` remains the source of truth, intact
+and off the critical path (ingestion reads it in **read-only** mode, never
+writes). The index is **not** disposable, though:
+
+- `loose_usage` and `plan_usage` are written directly by hooks and have no
+  other copy;
+- a feature whose state is gone from disk (worktree removed without
+  `cstk session end`) survives only in the index.
+
+`--reindex` therefore never deletes the index first. It rebuilds into a
+temporary file next to it, keeps from the current index the features with no
+state left on disk and the two hook tables, writes a backup of the previous
+index (`<db>.pre-reindex-<timestamp>.bak`, 3 most recent kept) and only then
+swaps the files. Any failure while carrying data over aborts with the current
+index untouched. `--dry-run` reports what would be rebuilt and kept without
+changing anything; `--purge-orphans` drops the features with no state on disk.
 
 ```bash
 # Search (full-text, ordered by bm25 relevance)
@@ -40,8 +51,10 @@ cstk recall "setup" --type memory
 # Filter only suggestions (meta-pattern learning: diagnosis + proposal)
 cstk recall "websocket auth" --type suggestion
 
-# Rebuild the index from scratch from existing states (includes memories)
+# Rebuild the index from existing states (includes memories); keeps features
+# whose state is gone and the hook tables, backs up the previous index
 cstk recall --reindex
+cstk recall --reindex --dry-run   # report only, changes nothing
 
 # Manual ingestion of a specific feature (normally the hook does this)
 cstk recall --ingest --state-dir .claude/feature-00c-state/<short-name>

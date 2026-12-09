@@ -199,9 +199,10 @@ _bg_check_blocklist_rules() {
     return 1
   fi
 
-  # 7. Mutacao crua da knowledge.db via sqlite3. O indice e DERIVADO
-  # (reconstituivel via cstk recall --reindex); escrita legitima ocorre
-  # apenas dentro de cli/lib/recall.sh — nunca via sqlite3 avulso.
+  # 7. Mutacao crua da knowledge.db via sqlite3. Parte do indice NAO tem
+  # outra copia (tabelas dos hooks; features sem state no disco); escrita
+  # legitima ocorre apenas dentro de cli/lib/recall.sh — nunca via sqlite3
+  # avulso.
   if _bg_match '(^|[[:space:];|&])sqlite3[[:space:]][^;|&]*knowledge\.db'; then
     if printf '%s' "$_cmd" | grep -Ei '((^|[^A-Za-z])(insert|update|delete|drop|alter|replace|vacuum)([^A-Za-z]|$)|\.(restore|import)([^A-Za-z]|$))' >/dev/null 2>&1; then
       _bg_emit_block "sqlite3-knowledge-db" "sqlite3 mutativo na knowledge.db bloqueado (indice derivado; use cstk recall --ingest/--reindex)"

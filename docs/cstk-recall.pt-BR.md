@@ -21,11 +21,22 @@ de modelos são **deriváveis** dessas tabelas — consumidas pelo
 [`cstk serve`](./cstk-serve.pt-BR.md) (dashboard read-only). As 4 tabelas textuais
 originais (`decisions`/`bloqueios`/`retros`/`skills`) seguem inalteradas.
 
-O índice é puramente **derivado** — o `state.json` transacional permanece a
-fonte de verdade, intacto e fora do caminho crítico (a ingestão o lê em modo
-**somente leitura**, nunca escreve). A base inteira é descartável: pode ser
-reconstruída a qualquer momento via `--reindex` a partir dos
-`state.json`/`state-history` existentes.
+O `state.json`/`state.db` transacional permanece a fonte de verdade, intacto
+e fora do caminho crítico (a ingestão o lê em modo **somente leitura**, nunca
+escreve). Mas o índice **não** é descartável:
+
+- `loose_usage` e `plan_usage` são gravadas direto pelos hooks e não têm
+  outra cópia;
+- uma feature cujo estado sumiu do disco (worktree removida sem
+  `cstk session end`) só sobrevive no índice.
+
+Por isso o `--reindex` nunca apaga o índice antes. Ele reconstrói num arquivo
+temporário ao lado, mantém do índice atual as features sem estado no disco e
+as duas tabelas dos hooks, grava um backup do índice anterior
+(`<db>.pre-reindex-<timestamp>.bak`, os 3 mais recentes) e só então troca os
+arquivos. Qualquer falha ao carregar esses dados aborta com o índice atual
+intacto. `--dry-run` mostra o que seria reconstruído e mantido sem alterar
+nada; `--purge-orphans` descarta as features sem estado no disco.
 
 ```bash
 # Buscar (full-text, ordenado por relevância bm25)
@@ -40,8 +51,10 @@ cstk recall "setup" --type memory
 # Filtrar só sugestões (aprendizado de meta-padrão: diagnóstico + proposta)
 cstk recall "websocket auth" --type suggestion
 
-# Reconstruir o índice do zero a partir dos states existentes (inclui memorias)
+# Reconstruir o índice a partir dos states existentes (inclui memórias); mantém
+# as features sem estado no disco e as tabelas dos hooks, com backup do anterior
 cstk recall --reindex
+cstk recall --reindex --dry-run   # só relata, não altera nada
 
 # Ingestão manual de uma feature específica (normalmente o hook faz isto)
 cstk recall --ingest --state-dir .claude/feature-00c-state/<short-name>

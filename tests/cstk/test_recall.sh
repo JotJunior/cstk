@@ -5833,4 +5833,166 @@ scenario_precedents_tokenization_pinned() {
   [ -z "$_CAPTURED_STDOUT" ] || { _fail "jaccard abaixo do limiar" "esperado vazio, obtido [$_CAPTURED_STDOUT]"; return 1; }
 }
 
+# =========================================================================
+# --reindex nao destroi historico (issue: worktree removida + tabelas dos
+# hooks). O indice e reconstruido num temporario; features sem state no disco
+# e as tabelas PRIMARY (loose_usage/plan_usage) sao mantidas do indice atual.
+# =========================================================================
+
+# _rx_setup -> 2 features no disco (featA/projX, featB/projY) + 1o reindex.
+_rx_setup() {
+  _write_state "$TMPDIR_TEST/rxroot/pA/.claude/feature-00c-state/featA" "/home/u/projX" "featA"
+  _write_state "$TMPDIR_TEST/rxroot/pB/.claude/feature-00c-state/featB" "/home/u/projY" "featB"
+  _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db" >/dev/null 2>&1
+}
+
+_rx_count() {
+  sqlite3 "$TMPDIR_TEST/rx.db" "$1" 2>/dev/null
+}
+
+scenario_reindex_preserva_feature_sem_state_no_disco() {
+  _have_deps || return 0
+  _rx_setup
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE feature='featB'")" = "2" ] \
+    || { _fail "rx setup" "featB nao indexada"; return 1; }
+  # Worktree removida: o state de featB some do disco.
+  rm -rf "$TMPDIR_TEST/rxroot/pB"
+  capture _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  [ "$_CAPTURED_EXIT" = "0" ] || { _fail "rx exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  assert_stdout_contains "preserved: 1 features" || return 1
+  assert_stdout_contains "projY/featB" || return 1
+  for _t in decisions blocks retros skills executions; do
+    _a=$(_rx_count "SELECT count(*) FROM $_t WHERE feature='featB'")
+    [ "${_a:-0}" -ge 1 ] || { _fail "rx orfa $_t" "featB sumiu de $_t"; return 1; }
+  done
+  # Busca FTS continua achando a feature orfa.
+  capture _rc "deploy" --project projY --db "$TMPDIR_TEST/rx.db"
+  assert_stdout_contains "featB" || return 1
+  # Sem duplicar: um 2o reindex mantem as mesmas contagens.
+  _d1=$(_rx_count "SELECT count(*) FROM decisions")
+  _f1=$(_rx_count "SELECT count(*) FROM knowledge_fts")
+  _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db" >/dev/null 2>&1
+  [ "$(_rx_count "SELECT count(*) FROM decisions")" = "$_d1" ] || { _fail "rx idempotente" "decisions mudou"; return 1; }
+  [ "$(_rx_count "SELECT count(*) FROM knowledge_fts")" = "$_f1" ] || { _fail "rx idempotente fts" "fts mudou"; return 1; }
+}
+
+scenario_reindex_purge_orphans_descarta_feature_sem_state() {
+  _have_deps || return 0
+  _rx_setup
+  rm -rf "$TMPDIR_TEST/rxroot/pB"
+  capture _rc_home "$TMPDIR_TEST" --reindex --purge-orphans --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  [ "$_CAPTURED_EXIT" = "0" ] || { _fail "rx purge exit" "$_CAPTURED_EXIT"; return 1; }
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE feature='featB'")" = "0" ] \
+    || { _fail "rx purge" "featB deveria ter sido descartada"; return 1; }
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE feature='featA'")" = "2" ] \
+    || { _fail "rx purge featA" "featA deveria continuar"; return 1; }
+}
+
+scenario_reindex_feature_encontrada_e_reconstruida_do_disco() {
+  _have_deps || return 0
+  _rx_setup
+  # Linha velha de uma feature QUE TEM state no disco: o disco e a fonte.
+  sqlite3 "$TMPDIR_TEST/rx.db" "INSERT INTO decisions(project,feature,wave,execution_id,source_ts,source_id,ingested_at) VALUES('projX','featA','onda-009','exec-featA','t','dec-999','t');"
+  _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db" >/dev/null 2>&1
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE source_id='dec-999'")" = "0" ] \
+    || { _fail "rx autoritativo" "linha velha de feature encontrada no disco nao deveria sobreviver"; return 1; }
+}
+
+scenario_reindex_mesmo_execution_id_com_nome_antigo_nao_ressuscita() {
+  _have_deps || return 0
+  _rx_setup
+  # A mesma execucao indexada no passado com outro project (derivacao antiga).
+  sqlite3 "$TMPDIR_TEST/rx.db" "INSERT INTO executions(project,feature,wave,execution_id,source_ts,source_id,ingested_at) VALUES('nome-antigo','featA','-','exec-featA','t','exec','t'); INSERT INTO decisions(project,feature,wave,execution_id,source_ts,source_id,ingested_at) VALUES('nome-antigo','featA','onda-001','exec-featA','t','dec-001','t');"
+  _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db" >/dev/null 2>&1
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE project='nome-antigo'")" = "0" ] \
+    || { _fail "rx exec_id" "execucao encontrada no disco ressuscitou com nome antigo"; return 1; }
+}
+
+scenario_reindex_mantem_tabelas_gravadas_pelos_hooks() {
+  _have_deps || return 0
+  _rx_setup
+  sqlite3 "$TMPDIR_TEST/rx.db" "INSERT INTO plan_usage(id,project,session_id,scope,used_percentage,resets_at,captured_at,ingested_at) VALUES(41,'projX','s1','five_hour',12.5,100,'2026-12-01T00:00:00Z','x'),(42,'projX','s1','seven_day',30,200,'2026-12-01T00:00:00Z','x'); INSERT INTO loose_usage(project,process_key,segment_id,model,cost_usd,total_tokens,segment_open,captured_at,ingested_at) VALUES('projX','pk','seg-1','m',0.5,1000,0,'2026-12-01T00:00:00Z','x');"
+  capture _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  [ "$_CAPTURED_EXIT" = "0" ] || { _fail "rx hooks exit" "$_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "kept: plan_usage 2" || return 1
+  assert_stdout_contains "kept: loose_usage 1" || return 1
+  [ "$(_rx_count "SELECT group_concat(id) FROM (SELECT id FROM plan_usage ORDER BY id)")" = "41,42" ] \
+    || { _fail "rx plan_usage ids" "ids nao preservados"; return 1; }
+  [ "$(_rx_count "SELECT total_tokens FROM loose_usage")" = "1000" ] \
+    || { _fail "rx loose_usage" "linha perdida"; return 1; }
+}
+
+scenario_reindex_dry_run_nao_altera_o_indice() {
+  _have_deps || return 0
+  _rx_setup
+  rm -rf "$TMPDIR_TEST/rxroot/pB"
+  _ck0=$(cksum < "$TMPDIR_TEST/rx.db")
+  capture _rc_home "$TMPDIR_TEST" --reindex --dry-run --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  [ "$_CAPTURED_EXIT" = "0" ] || { _fail "rx dry exit" "$_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "dry-run" || return 1
+  assert_stdout_contains "projY/featB" || return 1
+  [ "$(cksum < "$TMPDIR_TEST/rx.db")" = "$_ck0" ] || { _fail "rx dry" "indice alterado"; return 1; }
+  ls "$TMPDIR_TEST"/rx.db.pre-reindex-*.bak >/dev/null 2>&1 \
+    && { _fail "rx dry bak" "dry-run nao deveria gravar backup"; return 1; }
+  ls "$TMPDIR_TEST"/rx.db.reindex-* >/dev/null 2>&1 \
+    && { _fail "rx dry tmp" "temporario nao foi removido"; return 1; }
+  return 0
+}
+
+scenario_reindex_grava_backup_e_mantem_os_3_mais_recentes() {
+  _have_deps || return 0
+  _rx_setup
+  for _ts in 20200101000001 20200101000002 20200101000003 20200101000004; do
+    : > "$TMPDIR_TEST/rx.db.pre-reindex-$_ts.bak"
+  done
+  capture _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  assert_stdout_contains "backup: $TMPDIR_TEST/rx.db.pre-reindex-" || return 1
+  _n=$(ls -1 "$TMPDIR_TEST"/rx.db.pre-reindex-*.bak | wc -l | tr -d ' ')
+  [ "$_n" = "3" ] || { _fail "rx bak rotacao" "esperado 3 backups, obtido $_n"; return 1; }
+  [ -e "$TMPDIR_TEST/rx.db.pre-reindex-20200101000001.bak" ] \
+    && { _fail "rx bak rotacao" "o mais antigo deveria ter saido"; return 1; }
+  _bak=$(ls -1 "$TMPDIR_TEST"/rx.db.pre-reindex-*.bak | sort | tail -1)
+  [ "$(sqlite3 "$_bak" "SELECT count(*) FROM decisions" 2>/dev/null)" = "4" ] \
+    || { _fail "rx bak conteudo" "backup nao e o indice anterior"; return 1; }
+  ls "$TMPDIR_TEST"/rx.db.reindex-* >/dev/null 2>&1 \
+    && { _fail "rx tmp" "temporario nao foi removido"; return 1; }
+  return 0
+}
+
+scenario_reindex_falha_na_carga_mantem_indice_intacto() {
+  _have_deps || return 0
+  _write_state "$TMPDIR_TEST/rxroot/pA/.claude/feature-00c-state/featA" "/home/u/projX" "featA"
+  printf 'isto nao e um banco sqlite\n' > "$TMPDIR_TEST/rx.db"
+  _ck0=$(cksum < "$TMPDIR_TEST/rx.db")
+  capture _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db"
+  [ "$_CAPTURED_EXIT" != "0" ] || { _fail "rx falha exit" "esperado != 0"; return 1; }
+  assert_stderr_contains "INTACTO" || return 1
+  [ "$(cksum < "$TMPDIR_TEST/rx.db")" = "$_ck0" ] || { _fail "rx falha" "indice alterado"; return 1; }
+  ls "$TMPDIR_TEST"/rx.db.reindex-* >/dev/null 2>&1 \
+    && { _fail "rx falha tmp" "temporario nao foi removido"; return 1; }
+  return 0
+}
+
+scenario_reindex_encontra_state_em_session_state_backup() {
+  _have_deps || return 0
+  _write_state "$TMPDIR_TEST/rxroot/repo/.claude/session-state-backup/sessC/feature-00c-state/featC" "/home/u/projZ" "featC"
+  _rc_home "$TMPDIR_TEST" --reindex --states-root "$TMPDIR_TEST/rxroot" --db "$TMPDIR_TEST/rx.db" >/dev/null 2>&1
+  [ "$(_rx_count "SELECT count(*) FROM decisions WHERE feature='featC'")" = "2" ] \
+    || { _fail "rx session-state-backup" "state preservado pelo session end nao foi achado"; return 1; }
+}
+
+# Toda tabela do schema precisa estar classificada para o --reindex: uma
+# tabela nova gravada por hook e esquecida aqui seria apagada no proximo
+# reindex sem aviso.
+scenario_reindex_tabelas_classificadas() {
+  _tables=$(sh -c '. "$CSTK_LIB/common.sh"; . "$CSTK_LIB/recall.sh"; recall_schema_ddl' \
+    | sed -n 's/^CREATE \(VIRTUAL \)\{0,1\}TABLE IF NOT EXISTS \([a-z_]*\).*/\2/p')
+  _known=$(sh -c '. "$CSTK_LIB/common.sh"; . "$CSTK_LIB/recall.sh"; printf "%s %s %s" "$RECALL_REINDEX_DERIVED_TABLES" "$RECALL_REINDEX_PRIMARY_TABLES" "$RECALL_REINDEX_REBUILT_TABLES"')
+  [ -n "$_tables" ] || { _fail "rx tabelas" "DDL sem tabelas?"; return 1; }
+  for _t in $_tables; do
+    case " $_known " in *" $_t "*) ;; *) _fail "rx tabela sem classe" "$_t nao esta em DERIVED/PRIMARY/REBUILT"; return 1 ;; esac
+  done
+  return 0
+}
+
 run_all_scenarios
