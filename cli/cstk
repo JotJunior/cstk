@@ -148,7 +148,7 @@ COMANDOS:
   self-update   Atualiza o proprio binario cstk
   list          Lista skills instaladas
   doctor        Verifica integridade da instalacao e manifests
-  session       Sessoes paralelas via git worktree (start/list/end/pr)
+  session       Sessoes paralelas via git worktree (start/list/end/pr/checkpoint)
   recall        Busca cross-feature na memoria de conhecimento (SQLite+FTS5);
                 tambem --ingest (pos-onda), --reindex (reconstrucao) e
                 --precedents (precedente do operador para o clarify)

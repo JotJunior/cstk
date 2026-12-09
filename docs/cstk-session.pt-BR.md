@@ -46,6 +46,16 @@ cstk session end iniciacao-membro --force
   para `.claude/session-state-backup/<name>/`, exceto o state restaurado pelo
   `start` cujo original não mudou no checkout principal: esse é substituído,
   para o próximo `start` restaurar o state mais novo)
+- `checkpoint [--state-dir DIR]` — rodado DENTRO da worktree: copia o state
+  00c dela (`.claude/feature-00c-state/<short>/`, `agente-00c-state/`) para o
+  `.claude/` do checkout principal na hora, sem remover nada. Os comandos
+  `/agente-00c` e `/feature-00c` (e seus resumes) chamam ao fim de cada onda;
+  assim, uma worktree removida por fora do `end` (`git worktree remove` cru,
+  `rm -rf` + `git worktree prune`) perde no máximo a onda em andamento. Cópia
+  gravada pela sessão e inalterada desde então é substituída; state de outra
+  origem nunca é tocado (a cópia vai para
+  `.claude/session-state-backup/<name>/`), e o `end` reconhece as duas como
+  suas. No checkout principal é no-op. `--state-dir` limita a um state.
 - `pr <name> [--draft] [--title T] [--body B] [--reviewer USER]` — push + abre
   PR via `gh pr create`; idempotente (retorna URL existente se PR já criado)
 

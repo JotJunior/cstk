@@ -5,6 +5,44 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.32.0] - 2026-12-09
+
+O `cstk session end` copiava o state 00c da worktree para o checkout
+principal, mas so ele. Uma worktree removida por outro caminho
+(`git worktree remove` cru, `rm -rf` + `git worktree prune`) levava o
+`state.db` junto, sem rastro. Agora o state e copiado para o checkout
+principal ao fim de cada onda: remocao por fora do `end` perde no maximo a
+onda em andamento.
+
+### Added
+
+- **`cstk session checkpoint [--state-dir DIR]`.** Rodado dentro da
+  worktree, copia `.claude/feature-00c-state/<short>/` e
+  `.claude/agente-00c-state/` para o `.claude/` do checkout principal na
+  hora, sem remover nada. No checkout principal e no-op (exit 0); uso
+  invalido sai com exit 2, falha de copia com exit 1 (`cli/lib/session.sh`
+  `_session_checkpoint`).
+- **Checkpoint por onda nos 4 commands pai** (`/agente-00c`,
+  `/agente-00c-resume`, `/feature-00c`, `/feature-00c-resume`), no mesmo
+  bloco da ingestao de rede de seguranca. Best-effort: nunca gateia a onda.
+- 9 cenarios novos `scenario_checkpoint_*` em `tests/cstk/test_session.sh`,
+  incluindo checkpoint seguido de `git worktree remove --force` cru.
+
+### Changed
+
+- **Posse da copia pelo marcador da sessao.** O checkpoint registra o
+  fingerprint de cada destino no mesmo `.cstk-session-restored` do
+  `session start` (#244). Copia gravada pela sessao e inalterada e
+  substituida; state de outra origem no checkout principal nunca e tocado (a
+  copia vai para `.claude/session-state-backup/<sessao>/`).
+- **`cstk session end` reconhece as copias do checkpoint**, inclusive
+  `agente-00c-state` e o backup da sessao: substitui em vez de desviar para o
+  backup ou recusar com "destino de preservacao ja existe". A troca virou
+  `_session_replace_dir` (copia nova ao lado, sem janela com destino
+  ausente).
+- Docs: `docs/cstk-session.md` (+ pt-BR), `docs/agente-00c.md` e o help do
+  `cstk` citam o subcomando.
+
 ## [10.31.0] - 2026-12-09
 
 O `cstk recall --reindex` apagava o `knowledge.db` antes de reconstruir e so
@@ -9871,6 +9909,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.32.0]: https://github.com/JotJunior/cstk/releases/tag/v10.32.0
 [10.31.0]: https://github.com/JotJunior/cstk/releases/tag/v10.31.0
 [10.30.2]: https://github.com/JotJunior/cstk/releases/tag/v10.30.2
 [10.30.1]: https://github.com/JotJunior/cstk/releases/tag/v10.30.1
