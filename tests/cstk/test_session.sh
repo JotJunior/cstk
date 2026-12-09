@@ -992,6 +992,168 @@ scenario_end_after_restore_canonical_changed_goes_to_backup() {
   [ "$_b" = "db-wt" ] || { _fail "diverge" "conteudo do backup errado: $_b"; return 1; }
 }
 
+# ==== Checkpoint por onda (`session checkpoint`) ====
+#
+# Garante que o state 00c chegue ao checkout principal a cada onda, mesmo
+# que a worktree seja removida depois por fora do `session end`.
+
+_ck_run() { # <dir> [args...] -> roda `cstk session checkpoint` em <dir>
+  _ckr_dir=$1; shift
+  capture sh -c 'cd "$1" && _b=$2 && shift 2 && CSTK_LIB="$CSTK_LIB" sh "$_b" session checkpoint "$@"' _ "$_ckr_dir" "$CSTK_BIN" "$@"
+}
+
+_ck_setup() { # <repo-dir> <session> -> cria repo + sessao; seta _wt
+  _make_repo_ignoring_claude "$1"
+  ( cd "$1" && CSTK_LIB="$CSTK_LIB" sh "$CSTK_BIN" session start "$2" >/dev/null 2>&1 )
+  _wt="$( cd "$TMPDIR_TEST" && pwd -P )/$(basename "$1")-$2"
+  mkdir -p "$_wt/.claude/feature-00c-state/$2"
+  echo "onda-1" > "$_wt/.claude/feature-00c-state/$2/state.db"
+}
+
+scenario_checkpoint_no_checkout_principal_e_noop() {
+  _src="$TMPDIR_TEST/repo-ck-main"
+  _make_repo_ignoring_claude "$_src"
+  mkdir -p "$_src/.claude/feature-00c-state/x"
+  echo "x" > "$_src/.claude/feature-00c-state/x/state.db"
+  _ck_run "$_src"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "nada a fazer" || return 1
+  [ ! -e "$_src/.claude/session-state-backup" ] || { _fail "noop" "criou backup"; return 1; }
+}
+
+scenario_checkpoint_copia_state_para_o_checkout_principal() {
+  _src="$TMPDIR_TEST/repo-ck-copy"
+  _ck_setup "$_src" ckc
+  _ck_run "$_wt"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/ckc/state.db" 2>/dev/null)" = "onda-1" ] \
+    || { _fail "copia" "state nao chegou ao checkout principal"; return 1; }
+  # Onda seguinte: o checkpoint atualiza a propria copia (sem backup).
+  echo "onda-2" > "$_wt/.claude/feature-00c-state/ckc/state.db"
+  _ck_run "$_wt"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit 2" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/ckc/state.db")" = "onda-2" ] \
+    || { _fail "atualiza" "copia nao atualizada na 2a onda"; return 1; }
+  [ ! -e "$_src/.claude/session-state-backup" ] \
+    || { _fail "atualiza" "nao deveria desviar para o backup"; return 1; }
+  for _left in "$_src"/.claude/feature-00c-state/ckc.cstk-*; do
+    [ -e "$_left" ] && { _fail "atualiza" "residuo da troca: $_left"; return 1; }
+  done
+  return 0
+}
+
+# A garantia: worktree removida SEM `session end` nao leva o state junto.
+scenario_checkpoint_sobrevive_a_git_worktree_remove_cru() {
+  _src="$TMPDIR_TEST/repo-ck-raw"
+  _ck_setup "$_src" ckr
+  _ck_run "$_wt"
+  ( cd "$_src" && git worktree remove --force "$_wt" >/dev/null 2>&1 )
+  [ ! -d "$_wt" ] || { _fail "setup" "worktree nao removida"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/ckr/state.db" 2>/dev/null)" = "onda-1" ] \
+    || { _fail "garantia" "state perdido com git worktree remove cru"; return 1; }
+}
+
+# Depois de checkpoints, o `end` reconhece a copia como da sessao e a
+# substitui (nao desvia para o backup).
+scenario_checkpoint_depois_end_substitui_sem_backup() {
+  _src="$TMPDIR_TEST/repo-ck-end"
+  _ck_setup "$_src" cke
+  _ck_run "$_wt"
+  echo "onda-final" > "$_wt/.claude/feature-00c-state/cke/state.db"
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end cke --force"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/cke/state.db")" = "onda-final" ] \
+    || { _fail "end" "end nao substituiu a copia do checkpoint"; return 1; }
+  [ ! -e "$_src/.claude/session-state-backup" ] \
+    || { _fail "end" "nao deveria ter ido para o backup"; return 1; }
+}
+
+# State de OUTRA origem no checkout principal nunca e tocado: o checkpoint
+# vai para o backup da sessao, e o `end` atualiza esse backup (nao recusa).
+scenario_checkpoint_destino_de_outra_origem_vai_para_backup() {
+  _src="$TMPDIR_TEST/repo-ck-foreign"
+  _make_repo_ignoring_claude "$_src"
+  mkdir -p "$_src/.claude/feature-00c-state/ckf"
+  echo "do-principal" > "$_src/.claude/feature-00c-state/ckf/state.db"
+  ( cd "$_src" && CSTK_LIB="$CSTK_LIB" sh "$CSTK_BIN" session start ckf --no-restore-state >/dev/null 2>&1 )
+  _wt="$( cd "$TMPDIR_TEST" && pwd -P )/repo-ck-foreign-ckf"
+  mkdir -p "$_wt/.claude/feature-00c-state/ckf"
+  echo "da-worktree" > "$_wt/.claude/feature-00c-state/ckf/state.db"
+  _ck_run "$_wt"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "outra origem" || return 1
+  [ "$(cat "$_src/.claude/feature-00c-state/ckf/state.db")" = "do-principal" ] \
+    || { _fail "foreign" "state do principal sobrescrito"; return 1; }
+  _bkp="$_src/.claude/session-state-backup/ckf/feature-00c-state/ckf/state.db"
+  [ "$(cat "$_bkp" 2>/dev/null)" = "da-worktree" ] || { _fail "foreign" "backup nao criado"; return 1; }
+  echo "da-worktree-2" > "$_wt/.claude/feature-00c-state/ckf/state.db"
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end ckf --force"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "end exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_bkp")" = "da-worktree-2" ] || { _fail "foreign end" "end nao atualizou o backup do checkpoint"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/ckf/state.db")" = "do-principal" ] \
+    || { _fail "foreign end" "state do principal sobrescrito no end"; return 1; }
+}
+
+# Copia do checkpoint alterada no checkout principal depois: a sessao deixa
+# de ser dona e o proximo checkpoint vai para o backup.
+scenario_checkpoint_copia_alterada_no_principal_nao_e_sobrescrita() {
+  _src="$TMPDIR_TEST/repo-ck-chg"
+  _ck_setup "$_src" ckg
+  _ck_run "$_wt"
+  echo "mexido-no-principal" > "$_src/.claude/feature-00c-state/ckg/state.db"
+  echo "onda-2" > "$_wt/.claude/feature-00c-state/ckg/state.db"
+  _ck_run "$_wt"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/feature-00c-state/ckg/state.db")" = "mexido-no-principal" ] \
+    || { _fail "chg" "alteracao do principal sobrescrita"; return 1; }
+  [ "$(cat "$_src/.claude/session-state-backup/ckg/feature-00c-state/ckg/state.db" 2>/dev/null)" = "onda-2" ] \
+    || { _fail "chg" "checkpoint nao foi para o backup"; return 1; }
+}
+
+scenario_checkpoint_state_dir_restringe_e_valida() {
+  _src="$TMPDIR_TEST/repo-ck-sd"
+  _ck_setup "$_src" cks
+  mkdir -p "$_wt/.claude/feature-00c-state/outra"
+  echo "o" > "$_wt/.claude/feature-00c-state/outra/state.db"
+  _ck_run "$_wt" --state-dir .claude/feature-00c-state/cks
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ -f "$_src/.claude/feature-00c-state/cks/state.db" ] || { _fail "sd" "state alvo nao copiado"; return 1; }
+  [ ! -e "$_src/.claude/feature-00c-state/outra" ] || { _fail "sd" "copiou state fora do --state-dir"; return 1; }
+  _ck_run "$_wt" --state-dir "$_wt"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "sd invalido" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  _ck_run "$_wt" --state-dir "$_wt/nao-existe"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "sd inexistente" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  _ck_run "$_wt" --bogus
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "flag invalida" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+}
+
+scenario_checkpoint_agente_00c_state() {
+  _src="$TMPDIR_TEST/repo-ck-ag"
+  _ck_setup "$_src" cka
+  mkdir -p "$_wt/.claude/agente-00c-state"
+  echo "proj" > "$_wt/.claude/agente-00c-state/state.db"
+  _ck_run "$_wt" --state-dir "$_wt/.claude/agente-00c-state"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/agente-00c-state/state.db" 2>/dev/null)" = "proj" ] \
+    || { _fail "agente" "agente-00c-state nao copiado"; return 1; }
+  echo "proj-2" > "$_wt/.claude/agente-00c-state/state.db"
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end cka --force"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "end exit" "$_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ "$(cat "$_src/.claude/agente-00c-state/state.db")" = "proj-2" ] \
+    || { _fail "agente end" "end nao substituiu agente-00c-state do checkpoint"; return 1; }
+  [ ! -e "$_src/.claude/session-state-backup/cka/agente-00c-state" ] \
+    || { _fail "agente end" "nao deveria ter ido para o backup"; return 1; }
+}
+
+scenario_checkpoint_no_help_e_nos_4_commands() {
+  capture sh "$CSTK_BIN" session --help
+  assert_stderr_contains "checkpoint" || return 1
+  for _c in agente-00c agente-00c-resume feature-00c feature-00c-resume; do
+    grep -q 'cstk session checkpoint --state-dir' "$REPO_ROOT/plugins/cstk/commands/$_c.md" \
+      || { _fail "command" "$_c.md sem o passo de checkpoint por onda"; return 1; }
+  done
+}
+
 # ====================================================================
 # FASE 5 — Subcomando `pr` (6 cenarios; success/idempotent marcados manual)
 # ====================================================================

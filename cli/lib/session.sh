@@ -95,6 +95,7 @@ USO:
   cstk session list [--json]
   cstk session pr <name> [--draft] [--title TITLE] [--body BODY] [--reviewer USER]
   cstk session end <name> [--force] [--discard-state]
+  cstk session checkpoint [--state-dir DIR]
 
 SUBCOMANDOS:
   start    Cria worktree + branch + copia .claude/ filtrado.
@@ -125,6 +126,16 @@ SUBCOMANDOS:
            no checkout principal desde entao: esse e substituido.
            Falha de copia bloqueia a remocao (fail-closed).
            --discard-state: descarta deliberadamente esses artefatos.
+
+  checkpoint
+           Rodado DENTRO da worktree: copia o state 00c dela
+           (.claude/feature-00c-state/<short>/, agente-00c-state) para o
+           .claude/ do checkout principal agora, sem remover nada. Os
+           comandos 00c chamam ao fim de cada onda, entao uma worktree
+           removida por fora do `end` perde no maximo a onda em andamento.
+           Destino de outra origem nunca e tocado (vai para
+           .claude/session-state-backup/<name>/). Fora de worktree: no-op.
+           --state-dir: so aquele state.
 
   pr       Abre PR da branch para default branch via gh. Idempotente:
            se PR existe, retorna URL existente. Flags --draft/--title/
@@ -410,6 +421,16 @@ _session_fingerprint() {
   [ -d "$1" ] || return 0
   ( cd -- "$1" && find . -type f -exec cksum {} + 2>/dev/null | LC_ALL=C sort | cksum ) \
     | awk '{ print $1 "-" $2 }'
+}
+
+# _session_fingerprint_any <path> -> fingerprint de diretorio (como
+# _session_fingerprint) ou de arquivo unico (cksum). Vazio se nao existe.
+_session_fingerprint_any() {
+  if [ -d "$1" ]; then
+    _session_fingerprint "$1"
+  elif [ -f "$1" ]; then
+    cksum < "$1" | awk '{ print $1 "-" $2 }'
+  fi
 }
 
 # _session_restore_state <repo> <worktree> <name>
@@ -875,21 +896,70 @@ _session_preserve_state() {
       [ -d "$_ps_dir" ] || continue
       _ps_short=$(basename "${_ps_dir%/}")
       _ps_fp=$(_session_restored_fingerprint "$_ps_src" "feature-00c-state/$_ps_short")
+      _ps_bfp=$(_session_restored_fingerprint "$_ps_src" "session-state-backup/$_ps_session/feature-00c-state/$_ps_short")
       _session_preserve_one "${_ps_dir%/}" "feature-00c-state/$_ps_short" \
-        "$_ps_repo" "$_ps_session" "$_ps_fp" || return 1
+        "$_ps_repo" "$_ps_session" "$_ps_fp" "$_ps_bfp" || return 1
     done
   fi
   for _ps_item in $_CSTK_SESSION_STATE_ARTIFACTS; do
     [ -e "$_ps_src/$_ps_item" ] || continue
+    # Fingerprint registrado pelo `checkpoint` (agente-00c-state): vazio
+    # para artefato nunca copiado por ele => regra antiga (colisao -> backup).
+    _ps_fp=$(_session_restored_fingerprint "$_ps_src" "$_ps_item")
+    _ps_bfp=$(_session_restored_fingerprint "$_ps_src" "session-state-backup/$_ps_session/$_ps_item")
     _session_preserve_one "$_ps_src/$_ps_item" "$_ps_item" \
-      "$_ps_repo" "$_ps_session" || return 1
+      "$_ps_repo" "$_ps_session" "$_ps_fp" "$_ps_bfp" || return 1
   done
   return 0
 }
 
-# _session_preserve_one <src-path> <relpath> <repo> <session> [<restored-fp>]
+# _session_replace_dir <src> <dest> -> substitui <dest> por uma copia de
+# <src> sem janela em que <dest> nao exista: copia nova ao lado, move a
+# antiga para o lado, promove a nova, so entao apaga a antiga. Retorna
+# 1 (copia falhou), 2 (mover a antiga falhou) ou 3 (promover falhou; a
+# antiga foi devolvida). Em qualquer falha <dest> fica como estava.
+_session_replace_dir() {
+  _rd_new="$2.cstk-new.$$"
+  _rd_old="$2.cstk-old.$$"
+  rm -rf -- "${_rd_new:?}" 2>/dev/null
+  if ! cp -Rp -- "$1" "$_rd_new"; then
+    rm -rf -- "${_rd_new:?}" 2>/dev/null
+    return 1
+  fi
+  if ! mv -- "$2" "$_rd_old"; then
+    rm -rf -- "${_rd_new:?}" 2>/dev/null
+    return 2
+  fi
+  if ! mv -- "$_rd_new" "$2"; then
+    mv -- "$_rd_old" "$2" 2>/dev/null
+    return 3
+  fi
+  rm -rf -- "${_rd_old:?}" 2>/dev/null
+  return 0
+}
+
+# _session_copy_new <src> <dest> -> copia <src> para <dest> (ainda
+# inexistente) via temporario + mv: <dest> nunca fica pela metade.
+_session_copy_new() {
+  _cn_tmp="$2.cstk-new.$$"
+  mkdir -p -- "$(dirname -- "$2")" || return 1
+  rm -rf -- "${_cn_tmp:?}" 2>/dev/null
+  if ! cp -Rp -- "$1" "$_cn_tmp" || ! mv -- "$_cn_tmp" "$2"; then
+    rm -rf -- "${_cn_tmp:?}" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+# _session_preserve_one <src-path> <relpath> <repo> <session> [<restored-fp>] [<backup-fp>]
 # Copia 1 artefato para <repo>/.claude/<relpath>; se ja existe, para
 # <repo>/.claude/session-state-backup/<session>/<relpath>.
+#
+# <restored-fp>/<backup-fp>: fingerprint registrado no marcador da worktree
+# pelo `start` (restauracao) ou pelo `checkpoint` (copia por onda) para o
+# destino canonico / para o destino no backup. Destino com exatamente esse
+# fingerprint foi escrito POR ESTA SESSAO e nao mudou desde entao: e
+# substituido, em vez de desviar para o backup ou recusar.
 #
 # Excecao (issue #244): se <relpath> foi RESTAURADO pelo `session start`
 # (<restored-fp> nao-vazio) e o destino ainda tem exatamente esse
@@ -904,33 +974,29 @@ _session_preserve_one() {
   _po_dest="$3/.claude/$_po_rel"
   _po_session=$4
   _po_restored_fp=${5:-}
-  if [ -n "$_po_restored_fp" ] && [ -d "$_po_dest" ] \
-     && [ "$(_session_fingerprint "$_po_dest")" = "$_po_restored_fp" ]; then
-    _po_new="$_po_dest.cstk-new.$$"
-    _po_old="$_po_dest.cstk-old.$$"
-    rm -rf -- "${_po_new:?}" 2>/dev/null
-    if ! cp -R -- "$_po_src" "$_po_new"; then
-      rm -rf -- "${_po_new:?}" 2>/dev/null
-      log_error "session end: falha ao preservar '.claude/$_po_rel' — worktree NAO sera removida"
+  _po_backup_fp=${6:-}
+  if [ -n "$_po_restored_fp" ] && [ -e "$_po_dest" ] \
+     && [ "$(_session_fingerprint_any "$_po_dest")" = "$_po_restored_fp" ]; then
+    if ! _session_replace_dir "$_po_src" "$_po_dest"; then
+      log_error "session end: falha ao substituir '.claude/$_po_rel' — original mantido, worktree NAO sera removida"
       return 1
     fi
-    if ! mv -- "$_po_dest" "$_po_old"; then
-      rm -rf -- "${_po_new:?}" 2>/dev/null
-      log_error "session end: falha ao substituir '.claude/$_po_rel' — worktree NAO sera removida"
-      return 1
-    fi
-    if ! mv -- "$_po_new" "$_po_dest"; then
-      mv -- "$_po_old" "$_po_dest" 2>/dev/null
-      log_error "session end: falha ao substituir '.claude/$_po_rel' — original restaurado, worktree NAO sera removida"
-      return 1
-    fi
-    rm -rf -- "${_po_old:?}" 2>/dev/null
-    log_info "session end: '.claude/$_po_rel' atualizado no checkout principal (restaurado pelo session start e sem alteracao la desde entao)"
+    log_info "session end: '.claude/$_po_rel' atualizado no checkout principal (copiado por esta sessao e sem alteracao la desde entao)"
     _CSTK_SESSION_PRESERVED_COUNT=$((_CSTK_SESSION_PRESERVED_COUNT + 1))
     return 0
   fi
   if [ -e "$_po_dest" ]; then
     _po_dest="$3/.claude/session-state-backup/$_po_session/$_po_rel"
+    if [ -n "$_po_backup_fp" ] && [ -e "$_po_dest" ] \
+       && [ "$(_session_fingerprint_any "$_po_dest")" = "$_po_backup_fp" ]; then
+      if ! _session_replace_dir "$_po_src" "$_po_dest"; then
+        log_error "session end: falha ao substituir '$_po_dest' — original mantido, worktree NAO sera removida"
+        return 1
+      fi
+      log_warn "session end: '.claude/$_po_rel' ja existe no checkout principal — copia preservada em $_po_dest (atualizada sobre o checkpoint desta sessao)"
+      _CSTK_SESSION_PRESERVED_COUNT=$((_CSTK_SESSION_PRESERVED_COUNT + 1))
+      return 0
+    fi
     if [ -e "$_po_dest" ]; then
       log_error "session end: destino de preservacao ja existe: $_po_dest"
       log_error "session end: mova/remova o backup anterior e rode de novo, ou use --discard-state para descartar o state da worktree"
@@ -1273,6 +1339,155 @@ _session_pr() {
 
 # ==== Dispatch ====
 
+# ==== Subcomando: checkpoint ====
+#
+# cstk session checkpoint [--state-dir DIR]
+#
+# Copia o state 00c da worktree corrente para o .claude/ do checkout
+# principal AGORA, sem remover nada. Os comandos /agente-00c e /feature-00c
+# (e seus resumes) chamam ao fim de cada onda: assim, se a worktree for
+# removida por fora do `session end` (`git worktree remove` cru, `rm -rf` +
+# prune), perde-se no maximo a onda em andamento.
+#
+# - Fora de worktree (checkout principal): no-op, exit 0.
+# - --state-dir: so aquele state (feature-00c-state/<short> ou
+#   agente-00c-state, dentro do .claude/ da worktree); sem ele, todos.
+# - Destino ausente => copia. Destino gravado por esta sessao (fingerprint no
+#   marcador da worktree, o mesmo do `start`/#244) e inalterado => substitui.
+#   Destino de OUTRA origem => nunca toca; a copia vai para
+#   .claude/session-state-backup/<sessao>/<relpath> (mesma regra do `end`).
+# - Registra o fingerprint de cada destino escrito no marcador, para o `end`
+#   reconhecer a copia como sua e substitui-la em vez de desviar.
+# - Exit: 0 ok/no-op; 1 falha de copia; 2 uso invalido.
+_session_checkpoint() {
+  _ck_sd=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --state-dir) shift; _ck_sd=${1:-}
+        [ -n "$_ck_sd" ] || { log_error "session checkpoint: --state-dir exige valor"; return 2; } ;;
+      -h|--help) _session_print_help; return 0 ;;
+      *) log_error "session checkpoint: argumento invalido: $1"; return 2 ;;
+    esac
+    shift
+  done
+
+  _ck_top=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    log_error "session checkpoint: diretorio atual nao e repositorio git"
+    return 2
+  }
+  _ck_top=$( cd -- "$_ck_top" 2>/dev/null && pwd -P ) || return 2
+  _ck_repo=$(_session_resolve_repo) || return 2
+  if [ "$_ck_top" = "$_ck_repo" ]; then
+    log_info "session checkpoint: checkout principal (nao e worktree) — nada a fazer"
+    return 0
+  fi
+
+  # Nome da sessao: <parent>/<repo>-<nome> e o layout do `start`; fora dele
+  # (worktree criada a mao), o nome do diretorio rotula o backup.
+  _ck_repo_name=$(basename -- "$_ck_repo")
+  _ck_base=$(basename -- "$_ck_top")
+  case "$_ck_base" in
+    "$_ck_repo_name"-?*) _ck_name=${_ck_base#"$_ck_repo_name"-} ;;
+    *) _ck_name=$_ck_base ;;
+  esac
+
+  _ck_claude="$_ck_top/.claude"
+  _ck_rels=""
+  if [ -n "$_ck_sd" ]; then
+    _ck_sd_abs=$( cd -- "$_ck_sd" 2>/dev/null && pwd -P ) || {
+      log_error "session checkpoint: --state-dir inexistente: $_ck_sd"
+      return 2
+    }
+    _ck_rel=${_ck_sd_abs#"$_ck_claude"/}
+    case "$_ck_rel" in
+      agente-00c-state) ;;
+      feature-00c-state/*/*|feature-00c-state/) _ck_rel="" ;;
+      feature-00c-state/?*) ;;
+      *) _ck_rel="" ;;
+    esac
+    if [ -z "$_ck_rel" ] || [ "$_ck_rel" = "$_ck_sd_abs" ]; then
+      log_error "session checkpoint: --state-dir deve ser .claude/feature-00c-state/<short> ou .claude/agente-00c-state desta worktree: $_ck_sd"
+      return 2
+    fi
+    _ck_rels=$_ck_rel
+  else
+    if [ -d "$_ck_claude/feature-00c-state" ]; then
+      for _ck_d in "$_ck_claude/feature-00c-state"/*/; do
+        [ -d "$_ck_d" ] || continue
+        _ck_rels="$_ck_rels feature-00c-state/$(basename -- "${_ck_d%/}")"
+      done
+    fi
+    [ -d "$_ck_claude/agente-00c-state" ] && _ck_rels="$_ck_rels agente-00c-state"
+  fi
+
+  _ck_n=0
+  for _ck_rel in $_ck_rels; do
+    _session_checkpoint_one "$_ck_claude" "$_ck_rel" "$_ck_repo" "$_ck_name" || return 1
+    _ck_n=$((_ck_n + 1))
+  done
+  log_info "session checkpoint: $_ck_n state(s) copiado(s) para $_ck_repo/.claude/"
+  return 0
+}
+
+# _session_checkpoint_one <wt-claude> <relpath> <repo> <session>
+_session_checkpoint_one() {
+  _co_src="$1/$2"
+  [ -d "$_co_src" ] || return 0
+  _co_rel=$2
+  _co_srcfp=$(_session_fingerprint "$_co_src")
+  _co_dest="$3/.claude/$_co_rel"
+  if [ ! -e "$_co_dest" ]; then
+    _session_copy_new "$_co_src" "$_co_dest" || {
+      log_error "session checkpoint: falha ao copiar '.claude/$_co_rel' para o checkout principal"
+      return 1
+    }
+    _session_checkpoint_mark "$1" "$_co_rel" "$_co_dest"
+    return 0
+  fi
+  _co_fp=$(_session_restored_fingerprint "$1" "$_co_rel")
+  _co_destfp=$(_session_fingerprint "$_co_dest")
+  if [ -n "$_co_fp" ] && [ "$_co_destfp" = "$_co_fp" ]; then
+    if [ "$_co_destfp" != "$_co_srcfp" ]; then
+      _session_replace_dir "$_co_src" "$_co_dest" || {
+        log_error "session checkpoint: falha ao atualizar '.claude/$_co_rel' no checkout principal (original mantido)"
+        return 1
+      }
+    fi
+    _session_checkpoint_mark "$1" "$_co_rel" "$_co_dest"
+    return 0
+  fi
+  # Destino de outra origem: nunca e tocado.
+  _co_brel="session-state-backup/$4/$_co_rel"
+  _co_bdest="$3/.claude/$_co_brel"
+  if [ ! -e "$_co_bdest" ]; then
+    log_warn "session checkpoint: '.claude/$_co_rel' do checkout principal tem outra origem — copia vai para $_co_bdest"
+    _session_copy_new "$_co_src" "$_co_bdest" || {
+      log_error "session checkpoint: falha ao copiar '.claude/$_co_rel' para $_co_bdest"
+      return 1
+    }
+    _session_checkpoint_mark "$1" "$_co_brel" "$_co_bdest"
+    return 0
+  fi
+  _co_bfp=$(_session_restored_fingerprint "$1" "$_co_brel")
+  if [ -n "$_co_bfp" ] && [ "$(_session_fingerprint "$_co_bdest")" = "$_co_bfp" ]; then
+    _session_replace_dir "$_co_src" "$_co_bdest" || {
+      log_error "session checkpoint: falha ao atualizar $_co_bdest (original mantido)"
+      return 1
+    }
+    _session_checkpoint_mark "$1" "$_co_brel" "$_co_bdest"
+    return 0
+  fi
+  log_error "session checkpoint: $_co_bdest ja existe e nao foi gravado por esta sessao — nada copiado"
+  return 1
+}
+
+# _session_checkpoint_mark <wt-claude> <relpath> <dest> -> registra o
+# fingerprint de <dest> no marcador (ultima linha por relpath vence).
+_session_checkpoint_mark() {
+  printf '%s\t%s\n' "$2" "$(_session_fingerprint "$3")" \
+    >>"$1/$_CSTK_SESSION_RESTORE_MARKER"
+}
+
 session_main() {
   _sub=${1:-}
   [ "$#" -ge 1 ] && shift || :
@@ -1282,13 +1497,13 @@ session_main() {
       [ -z "$_sub" ] && return 2
       return 0
       ;;
-    start|list|end|pr)
+    start|list|end|pr|checkpoint)
       _session_check_git_version || return $?
       "_session_$_sub" "$@"
       ;;
     *)
       log_error "session: subcomando desconhecido: '$_sub'"
-      log_error "session: subcomandos validos: start, list, end, pr"
+      log_error "session: subcomandos validos: start, list, end, pr, checkpoint"
       return 2
       ;;
   esac

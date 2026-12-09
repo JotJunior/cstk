@@ -626,6 +626,13 @@ o conhecimento da onda.
 # knowledge.db. NUNCA gateia — toda falha degrada para no-op.
 cstk recall --ingest --state-dir <SD> 2>/dev/null \
   || echo "knowledge-db: ingestao (rede de seguranca) pulada — cstk/sqlite3/jq ausentes" >&2
+
+# Checkpoint do state no checkout principal (so quando rodando numa
+# worktree; no checkout principal e no-op). Se a worktree for removida por
+# fora do `cstk session end` (`git worktree remove` cru, `rm -rf`), perde-se
+# no maximo a onda em andamento. NUNCA gateia a onda.
+cstk session checkpoint --state-dir <SD> >/dev/null 2>&1 \
+  || echo "session checkpoint: pulado — state desta onda NAO copiado para o checkout principal" >&2
 ```
 
 ### 8.ter Encerramento do servidor MCP em estado terminal — FASE 6 task 6.2.3
