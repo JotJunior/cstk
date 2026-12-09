@@ -5,6 +5,38 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.30.2] - 2026-12-08
+
+A documentacao dizia que `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`
+desliga o exit 1 que o `claude -p` da quando o auto mode nao consegue checar
+uma acao. A referencia oficial diz que a variavel so mantem `is_error` falso e
+que o exit 1 pode continuar. A release corrige isso e registra o que a
+2.1.339 muda (ou nao) nas execucoes headless, verificado na 2.1.340.
+
+### Fixed
+
+- **Opt-out do exit 1 do auto mode descrito errado** (issue #278).
+  `docs/agente-00c.md` e `docs/agente-00c.pt-BR.md` passam a dizer que
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` so mantem `is_error` falso
+  num resultado `success` e que o `claude -p` ainda pode sair com exit 1.
+
+### Changed
+
+- **Auto mode headless verificado na 2.1.340** (issue #278). Os docs registram
+  que a 2.1.339 ("ask" em vez de recusar quando o check nao roda) nao tem
+  efeito documentado no `claude -p`, que sem host de permissao
+  (`--permission-prompt-tool`, `canUseTool`) nao espera resposta; que o
+  experimento na 2.1.340 nao conseguiu provocar check falho (o modelo de
+  classificador configurado pelo servidor tem prioridade sobre
+  `CLAUDE_CODE_AUTO_MODE_MODEL`); e que, com `CLAUDE_CODE_AUTO_MODE_SERVER=0`,
+  a 2.1.340 avisa que o check embutido termina ate 15/01/2027 — por isso a
+  variavel nao deve ser usada em execucoes headless.
+- **Evals headless sem amarrar o exit != 0 ao auto mode.**
+  `tests/eval/eval_noninteractive-tier.sh`, `tests/eval/eval_roadmap-wave-frontier.sh`
+  e `tests/eval/README.md` tratam o exit 1 do auto mode como uma das causas de
+  "nao avaliavel", nao a unica; sem timeout, porque a execucao nao fica
+  esperando. `tests/test_eval-headless-exit.sh` segue o texto novo.
+
 ## [10.30.1] - 2026-12-08
 
 O painel parava a contagem de tokens na faixa `M`: 5,1 bilhoes de tokens
@@ -9794,6 +9826,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.30.2]: https://github.com/JotJunior/cstk/releases/tag/v10.30.2
 [10.30.1]: https://github.com/JotJunior/cstk/releases/tag/v10.30.1
 [10.30.0]: https://github.com/JotJunior/cstk/releases/tag/v10.30.0
 [10.29.0]: https://github.com/JotJunior/cstk/releases/tag/v10.29.0

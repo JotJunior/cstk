@@ -38,16 +38,18 @@ _skip() { printf 'SKIP: %s\n' "$*" >&2; exit 2; }
 _bad()  { printf 'DIVERGENCIA: %s\n' "$*" >&2; }
 
 # Divergencia so vale quando a execucao headless terminou bem. `claude -p` com
-# exit != 0 nao terminou: desde o Claude Code 2.1.337 isso inclui auto mode que
-# nao conseguiu checar uma acao (`is_error: true`, exit 1; opt-out
-# CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1 — issue #267). Nesse caso o
-# eval nao mede obediencia: sai 2 (nao avaliavel) com o motivo.
+# exit != 0 nao terminou, qualquer que seja o codigo. Uma das causas: desde o
+# Claude Code 2.1.337, auto mode que nao conseguiu checar uma acao termina com
+# `is_error: true` e exit 1 (issue #267). CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1
+# so mantem `is_error` falso; o exit 1 pode continuar. Verificado na 2.1.340
+# (issue #278): sem host de permissao a execucao nao fica esperando resposta.
+# Nesse caso o eval nao mede obediencia: sai 2 (nao avaliavel) com o motivo.
 _not_evaluable_rc() {
   _say ""
   _say "claude -p saiu com exit $1: a execucao headless nao terminou bem, entao"
-  _say "a divergencia acima nao prova desobediencia. Desde o Claude Code 2.1.337"
-  _say "o exit 1 tambem marca uma acao que o auto mode nao conseguiu checar"
-  _say "(is_error: true). Confira o log antes de repetir."
+  _say "a divergencia acima nao prova desobediencia. Uma das causas possiveis:"
+  _say "desde o Claude Code 2.1.337, o exit 1 tambem marca uma acao que o auto"
+  _say "mode nao conseguiu checar (is_error: true). Confira o log antes de repetir."
 }
 
 command -v claude >/dev/null 2>&1 || _skip "claude nao esta no PATH"

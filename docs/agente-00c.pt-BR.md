@@ -102,13 +102,27 @@ de etapas.
   antes de fechar a onda interrompida e continuar a mesma etapa. O hook
   `SessionStart` mostra o mesmo aviso. É indício, não prova: um comando
   longo em background deixa a onda sem tool call pelo mesmo tempo.
-- **Execuções headless (`claude -p`) podem terminar com exit 1** (issue
-  #267): desde o Claude Code 2.1.337, execuções `claude -p` e do SDK
+- **Execuções headless (`claude -p`) podem terminar com exit 1** (issues
+  #267, #278): desde o Claude Code 2.1.337, execuções `claude -p` e do SDK
   terminam com `is_error: true` e exit 1 quando o auto mode não conseguiu
   checar uma ação; até a 2.1.336 terminavam com exit 0.
-  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` desliga isso, mas esconde
-  justamente as ações que ninguém checou: mantenha o padrão e leia o log. O
-  exit não diz como a execução terminou: leia o state (`state-rw.sh get
+  `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` só mantém `is_error` falso
+  num resultado `success`: pela referência oficial de variáveis de
+  ambiente, o `claude -p` ainda pode sair com exit 1 quando o check de
+  segurança não roda na sessão. Ela também esconde justamente as ações que
+  ninguém checou: mantenha o padrão e leia o log. A 2.1.339 fez o auto mode
+  perguntar em vez de recusar em mais casos quando o check não roda; o
+  changelog não diz o que isso significa no `claude -p`, e a documentação
+  headless diz que uma execução sem host de permissão (sem
+  `--permission-prompt-tool`, sem `canUseTool` do SDK) não fica esperando
+  resposta. Verificado na 2.1.340 (2026-12-08): com o check funcionando a
+  execução sai com 0; não foi possível provocar um check falho, porque o
+  modelo de classificador configurado pelo servidor tem prioridade sobre
+  `CLAUDE_CODE_AUTO_MODE_MODEL`. Nessa versão, uma sessão com
+  `CLAUDE_CODE_AUTO_MODE_SERVER=0` avisa que o check embutido termina até
+  15 de janeiro de 2027 e que, depois disso, ações que precisam de check
+  não rodam: não defina essa variável em execuções headless. O exit não diz
+  como a execução terminou: leia o state (`state-rw.sh get
   --state-dir <SD> --field '.execution.status'`). Se a sessão acabou no
   meio de uma onda, a recuperação é a mesma de fechar o terminal no meio da
   onda (item anterior). Os evals de obediência em `tests/eval/` reportam
