@@ -228,6 +228,29 @@ scenario_render_versao_resumida() {
   grep -F -q '<div class="cards cards--2">' "$TMPDIR_TEST/summary.html" || { _fail "html" "sem cartoes de valor"; return 1; }
 }
 
+scenario_render_only_nao_toca_inventario() {
+  # Fluxo --render-only da skill (ETAPA 5 + 6 sem promote): valida e
+  # renderiza as duas pecas contra o inventory.tsv existente. Nenhum dos
+  # dois inventarios pode mudar, nem um inventory.new.tsv deixado por uma
+  # execucao anterior interrompida (issue #284).
+  _rp_setup || return 2
+  printf '# inventario novo pendente\n' > "$TMPDIR_TEST/inventory.new.tsv"
+  _before=$(cksum < "$TMPDIR_TEST/inventory.tsv")
+  _VP="$REPO_ROOT/plugins/cstk/skills/presentation/scripts/validate-presentation.sh"
+  capture sh -c '
+    cd "$1" &&
+    sh "$2" --story story.md --inventory inventory.tsv &&
+    sh "$2" --summary --story summary.md --inventory inventory.tsv &&
+    sh "$3" --story story.md --inventory inventory.tsv --out index.html &&
+    sh "$3" --story summary.md --inventory inventory.tsv --out summary.html
+  ' _ "$TMPDIR_TEST" "$_VP" "$SCRIPT"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  [ "$(cksum < "$TMPDIR_TEST/inventory.tsv")" = "$_before" ] \
+    || { _fail "inventory" "inventory.tsv mudou em --render-only"; return 1; }
+  [ "$(cat "$TMPDIR_TEST/inventory.new.tsv")" = "# inventario novo pendente" ] \
+    || { _fail "inventory" "inventory.new.tsv mudou em --render-only"; return 1; }
+}
+
 scenario_sem_argumentos_exit2() {
   assert_exit 2 sh "$SCRIPT" || return 1
   assert_stderr_contains "Uso:" || return 1

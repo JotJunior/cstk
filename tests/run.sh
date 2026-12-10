@@ -476,6 +476,13 @@ _is_internal_test() {
       # Existence-guarded ao diretorio de commands.
       [ -d "$REPO_ROOT/plugins/cstk/commands" ] && return 0
       return 1 ;;
+    test_skill-loose-mv-lint.sh)
+      # LINT DE CLASSE (issue #284): varre SKILL.md, references, commands e
+      # agents de plugins/ e falha em `mv` dentro de bloco de comando. Assert
+      # textual sobre diretorios, sem script unico sob teste.
+      # Existence-guarded ao diretorio de plugins.
+      [ -d "$REPO_ROOT/plugins" ] && return 0
+      return 1 ;;
     test_command-warmup-noninteractive.sh)
       # Smoke textual sobre a clausula de execucao nao-interativa do
       # warm-up de permissoes, nos DOIS commands portadores

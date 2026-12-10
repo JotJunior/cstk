@@ -5,6 +5,43 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.33.0] - 2026-12-10
+
+A skill `presentation` promovia o inventario com um `mv` que o Claude rodava
+direto. Desde o Claude Code 2.1.340 o modo accept edits pede confirmacao a
+cada `mv` desses e, sem operador, o barra (issue #284). A promocao foi para
+dentro de um script, que so move o inventario depois de validar as duas
+pecas, e um lint impede que um `mv` solto volte ao catalogo.
+
+### Added
+
+- **`scan-project-docs.sh promote --new FILE --to FILE --story FILE
+  --summary FILE [--root DIR]`.** Roda `validate-presentation.sh` na versao
+  completa e na resumida contra o inventario novo e so entao move `--new`
+  para `--to`; imprime `PROMOTED|<to>`. Validacao com violacao sai com
+  exit 1 sem alterar nenhum arquivo; uso incorreto ou arquivo inexistente,
+  exit 2.
+- **Lint de classe `tests/test_skill-loose-mv-lint.sh`.** Falha se um
+  `SKILL.md`, reference de skill, command ou agent tiver `mv` em posicao
+  de comando dentro de bloco cercado. Comentario, `git mv` e prosa fora de
+  bloco nao contam; o detector tem auto-teste nos dois sentidos.
+- 7 cenarios `scenario_promote_*` em `tests/test_scan-project-docs.sh` e
+  `scenario_render_only_nao_toca_inventario` em
+  `tests/test_render-presentation.sh`.
+
+### Changed
+
+- **ETAPA 6 da skill `presentation`** chama `scan-project-docs.sh promote`
+  no lugar do `mv`; o gotcha "`inventory.tsv` so e promovido depois da
+  validacao" passa a exigir o `promote`, nunca `mv` ou `cp` na mao.
+- **`docs/agente-00c.md`** (+ pt-BR): nota sobre o `mv` no accept edits, com
+  o que foi verificado em `claude -p --permission-mode acceptEdits` na
+  2.1.340: um `mv` solto e negado; uma skill carregada pela ferramenta Skill
+  com `Bash` em `allowed-tools` roda seus comandos sem regra; seguida na mao,
+  ate os scripts da skill precisam de regra.
+- `docs/specs/presentation/contracts/cli-invocation.md` documenta o
+  `promote`.
+
 ## [10.32.0] - 2026-12-09
 
 O `cstk session end` copiava o state 00c da worktree para o checkout
@@ -9909,6 +9946,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.33.0]: https://github.com/JotJunior/cstk/releases/tag/v10.33.0
 [10.32.0]: https://github.com/JotJunior/cstk/releases/tag/v10.32.0
 [10.31.0]: https://github.com/JotJunior/cstk/releases/tag/v10.31.0
 [10.30.2]: https://github.com/JotJunior/cstk/releases/tag/v10.30.2

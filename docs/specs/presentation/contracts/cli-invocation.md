@@ -26,6 +26,7 @@ Toda criacao ou reescrita da versao completa gera tambem a versao resumida
 ```
 scan-project-docs.sh inventory [--docs DIR]
 scan-project-docs.sh diff --old FILE --new FILE
+scan-project-docs.sh promote --new FILE --to FILE --story FILE --summary FILE [--root DIR]
 ```
 
 - `inventory`: imprime o inventario (formato em `data-model.md`). Exit 2
@@ -35,6 +36,16 @@ scan-project-docs.sh diff --old FILE --new FILE
 - `diff`: imprime `estado<TAB>tipo<TAB>chave` para `briefing`,
   `constitution` e cada `spec`, ordenado por tipo e chave. Exit 2 se um
   dos arquivos nao existe.
+- `promote`: roda `validate-presentation.sh` na versao completa
+  (`--story`) e na resumida (`--summary`) contra o inventario novo
+  (`--new`) e, so se as duas passarem, move `--new` para `--to`. Imprime
+  `PROMOTED|<to>`; o relato do validador sai em stderr. Exit 1 quando
+  alguma validacao falha (nenhum arquivo e alterado); exit 2 em uso
+  incorreto ou arquivo inexistente. `--root` e repassado ao validador.
+  Existe para a skill nunca pedir ao Claude um `mv` direto (o modo accept
+  edits do Claude Code 2.1.340+ pede confirmacao a cada `mv` e o barra em
+  execucao headless sem regra `Bash(mv *)`; issue #284). Nunca usado em
+  `--render-only`.
 
 ## `validate-presentation.sh`
 
