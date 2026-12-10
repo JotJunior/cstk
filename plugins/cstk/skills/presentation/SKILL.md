@@ -187,10 +187,17 @@ por que.
 ## ETAPA 6: Render e relato
 
 ```sh
-mv "$OUT/inventory.new.tsv" "$OUT/inventory.tsv"   # so apos validar as duas pecas; nunca em --render-only
+# nunca em --render-only: o inventario de referencia so muda numa execucao completa
+sh "$S/scan-project-docs.sh" promote --new "$OUT/inventory.new.tsv" --to "$OUT/inventory.tsv" \
+  --story "$OUT/story.md" --summary "$OUT/summary.md"
 sh "$S/render-presentation.sh" --story "$OUT/story.md" --inventory "$OUT/inventory.tsv" --out "$OUT/index.html"
 sh "$S/render-presentation.sh" --story "$OUT/summary.md" --inventory "$OUT/inventory.tsv" --out "$OUT/summary.html"
 ```
+
+O `promote` revalida as duas pecas e so move o inventario se ambas
+passarem; exit 1 significa que nada mudou: volte a ETAPA 5. Nao troque o
+`promote` por um `mv` direto: o modo accept edits do Claude Code pede
+confirmacao a cada `mv` e o barra em execucao sem operador.
 
 Relate ao operador: caminhos do `index.html` e do `summary.html`, numero
 de slides de cada um, specs cobertas, o que mudou (em modo incremental)
@@ -272,9 +279,11 @@ timeline, numbers, closing). `--full` e opt-in explicito.
 
 ### `inventory.tsv` so e promovido depois da validacao
 
-Se voce mover o `inventory.new.tsv` antes de a story e o resumo passarem
-no validador e a execucao parar no meio, o proximo diff vai considerar como
-`unchanged` specs que nunca ganharam slide atualizado.
+Se o `inventory.new.tsv` virar `inventory.tsv` antes de a story e o resumo
+passarem no validador e a execucao parar no meio, o proximo diff vai
+considerar como `unchanged` specs que nunca ganharam slide atualizado. Por
+isso a promocao e feita so pelo `scan-project-docs.sh promote`, que valida
+as duas pecas antes de mover; nunca por `mv` ou `cp` na mao.
 
 ### Chave de spec e o caminho relativo a `specs/`
 

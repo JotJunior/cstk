@@ -175,6 +175,107 @@ scenario_diff_arquivo_inexistente_exit2() {
   [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
 }
 
+# --- promote (issue #284) ---------------------------------------------------
+# A promocao do inventario mora no script para a skill nunca pedir ao Claude
+# um `mv` direto (accept edits do Claude Code 2.1.340+ confirma cada `mv`).
+
+# _sp_promote_setup -> fixture + inventory.new.tsv valido + inventory.tsv antigo.
+_sp_promote_setup() {
+  fixture presentation || return 2
+  (cd "$TMPDIR_TEST" && sh "$SCRIPT" inventory --docs docs > inventory.new.tsv) || return 2
+  printf '# inventario antigo\n' > "$TMPDIR_TEST/inventory.tsv"
+}
+
+_sp_promote_run() {
+  _sp_run "$TMPDIR_TEST" promote --new inventory.new.tsv --to inventory.tsv \
+    --story story.md --summary summary.md "$@"
+}
+
+# _sp_edit FILE SED_EXPR -> edicao portavel (sem sed -i) de um arquivo do tmpdir.
+_sp_edit() {
+  sed "$2" "$TMPDIR_TEST/$1" > "$TMPDIR_TEST/$1.tmp" && mv "$TMPDIR_TEST/$1.tmp" "$TMPDIR_TEST/$1"
+}
+
+# Inventario antigo intacto e o novo ainda no lugar: nada foi promovido.
+_sp_expect_not_promoted() {
+  [ "$(cat "$TMPDIR_TEST/inventory.tsv")" = "# inventario antigo" ] \
+    || { _fail "promoted" "inventory.tsv foi alterado"; return 1; }
+  [ -f "$TMPDIR_TEST/inventory.new.tsv" ] \
+    || { _fail "promoted" "inventory.new.tsv sumiu"; return 1; }
+}
+
+scenario_promote_valida_as_duas_pecas_e_move() {
+  _sp_promote_setup || return 2
+  _expected=$(cat "$TMPDIR_TEST/inventory.new.tsv")
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  assert_stdout_match '^PROMOTED|inventory.tsv$' || return 1
+  [ "$(cat "$TMPDIR_TEST/inventory.tsv")" = "$_expected" ] \
+    || { _fail "content" "inventory.tsv nao tem o inventario novo"; return 1; }
+  [ ! -e "$TMPDIR_TEST/inventory.new.tsv" ] \
+    || { _fail "leftover" "inventory.new.tsv deveria ter sido movido"; return 1; }
+  # o relato do validador vai para stderr; stdout so tem a linha PROMOTED
+  assert_stderr_contains "RESULT|slides=" || return 1
+  [ "$(printf '%s\n' "$_CAPTURED_STDOUT" | grep -c .)" = 1 ] \
+    || { _fail "stdout" "stdout deveria ter so PROMOTED: $_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_promote_primeira_execucao_cria_inventario() {
+  _sp_promote_setup || return 2
+  rm -f "$TMPDIR_TEST/inventory.tsv"
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  [ -s "$TMPDIR_TEST/inventory.tsv" ] || { _fail "missing" "inventory.tsv nao foi criado"; return 1; }
+}
+
+scenario_promote_story_invalida_nao_move() {
+  _sp_promote_setup || return 2
+  _sp_edit story.md 's|key=checkout-flow|key=checkout-inventado|'
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "key desconhecida: checkout-inventado" || return 1
+  assert_stderr_contains "promote recusado" || return 1
+  _sp_expect_not_promoted || return 1
+}
+
+scenario_promote_summary_invalida_nao_move() {
+  _sp_promote_setup || return 2
+  printf '\n<!-- slide: spec key=checkout-flow -->\n## Extra\n' >> "$TMPDIR_TEST/summary.md"
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "promote recusado" || return 1
+  _sp_expect_not_promoted || return 1
+}
+
+scenario_promote_inventario_novo_desatualizado_nao_move() {
+  # spec nova no disco depois do inventario: a story nao cobre -> recusa
+  _sp_promote_setup || return 2
+  mkdir -p "$TMPDIR_TEST/docs/specs/search"
+  printf '# Feature Specification: Busca\n' > "$TMPDIR_TEST/docs/specs/search/spec.md"
+  (cd "$TMPDIR_TEST" && sh "$SCRIPT" inventory --docs docs > inventory.new.tsv) || return 2
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "spec sem slide: search" || return 1
+  _sp_expect_not_promoted || return 1
+}
+
+scenario_promote_exige_summary_exit2() {
+  _sp_promote_setup || return 2
+  _sp_run "$TMPDIR_TEST" promote --new inventory.new.tsv --to inventory.tsv --story story.md
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "promote exige --new, --to, --story e --summary" || return 1
+  _sp_expect_not_promoted || return 1
+}
+
+scenario_promote_arquivo_inexistente_exit2() {
+  _sp_promote_setup || return 2
+  rm -f "$TMPDIR_TEST/summary.md"
+  _sp_promote_run
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "arquivo inexistente: summary.md" || return 1
+  _sp_expect_not_promoted || return 1
+}
+
 scenario_sem_subcomando_exit2() {
   assert_exit 2 sh "$SCRIPT" || return 1
   assert_stderr_contains "Uso:" || return 1

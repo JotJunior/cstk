@@ -128,6 +128,21 @@ de etapas.
   onda (item anterior). Os evals de obediência em `tests/eval/` reportam
   exit diferente de 0 do `claude -p` como "não avaliável" (exit 2), nunca
   como divergência.
+- **O modo accept edits pede confirmação a cada `mv`** (issue #284): desde
+  o Claude Code 2.1.340, no modo accept edits todo `mv` que o Claude roda
+  pela ferramenta Bash precisa de aprovação; execuções headless, em
+  background e agendadas precisam de uma regra como `Bash(mv *)`.
+  Verificado na 2.1.340 (2026-12-09) com
+  `claude -p --permission-mode acceptEdits`: um `mv` solto é negado; uma
+  skill carregada pela ferramenta Skill cujo `allowed-tools` lista `Bash`
+  roda seus comandos, `mv` incluído, sem regra; se a própria chamada da
+  Skill não for permitida e o Claude seguir o `SKILL.md` na mão, até os
+  scripts da skill precisam de regra. O catálogo do cstk nunca pede ao
+  Claude um `mv` solto: as movimentações ficam dentro de scripts (a skill
+  `presentation` promove o inventário com `scan-project-docs.sh promote`),
+  e `tests/test_skill-loose-mv-lint.sh` falha se uma skill, command ou
+  agent voltar a ter um. Skills suas que rodam `mv` direto precisam da
+  regra.
 - **Sem observabilidade nativa de tokens consumidos**: o orçamento de
   sessão usa proxies (tool calls da onda, wallclock, tamanho do estado).
 - **Sem `git push` cru, sem deploy externo, sem `sudo`**: por constituição da

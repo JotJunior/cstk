@@ -17,8 +17,19 @@
 #       Compara dois inventarios por digest e imprime
 #       "estado<TAB>tipo<TAB>chave" (added|changed|removed|unchanged).
 #
-# POSIX sh + awk, sem jq. Read-only sobre DIR.
-# Exit: 0 sucesso | 2 uso incorreto ou entrada inexistente.
+#   scan-project-docs.sh promote --new FILE --to FILE --story FILE --summary FILE [--root DIR]
+#       Valida a versao completa (--story) e a resumida (--summary) contra o
+#       inventario novo com validate-presentation.sh e, SO se as duas
+#       passarem, move FILE (--new) para o inventario de referencia (--to).
+#       Qualquer violacao: nada e movido. O mv fica aqui dentro, e nao na
+#       prosa da skill, porque o modo accept edits do Claude Code (2.1.340+)
+#       pede confirmacao a cada `mv` rodado direto pelo Claude e barra o
+#       comando em execucao headless sem regra `Bash(mv *)` (issue #284).
+#       Saida (stdout): PROMOTED|<to>; relato do validador vai para stderr.
+#
+# POSIX sh + awk, sem jq. Read-only sobre DIR; `promote` so escreve --to.
+# Exit: 0 sucesso | 1 promote recusado (validacao falhou) |
+#       2 uso incorreto ou entrada inexistente.
 
 set -eu
 
@@ -30,10 +41,13 @@ _sp_usage() {
 Uso:
   scan-project-docs.sh inventory [--docs DIR]
   scan-project-docs.sh diff --old FILE --new FILE
+  scan-project-docs.sh promote --new FILE --to FILE --story FILE --summary FILE [--root DIR]
 
 inventory  inventario TSV de briefing, constitution e specs (default DIR: docs)
 diff       compara dois inventarios: added|changed|removed|unchanged por item
-Exit: 0 sucesso; 2 uso incorreto ou entrada inexistente.
+promote    valida story e summary contra --new e so entao move --new para --to
+Exit: 0 sucesso; 1 promote recusado (validacao falhou); 2 uso incorreto ou
+entrada inexistente.
 USAGE
 }
 
@@ -296,12 +310,52 @@ _sp_diff() {
   ' "$OLD" "$NEW" | LC_ALL=C sort -t "$TAB" -k2,2 -k3,3
 }
 
+# _sp_promote: valida as duas pecas contra o inventario novo e so entao o
+# promove. Nunca move nada se alguma validacao falhar (exit 1).
+_sp_promote() {
+  NEW=""
+  TO=""
+  STORY=""
+  SUMMARY=""
+  ROOT="."
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --new) [ $# -ge 2 ] || _sp_die_usage "--new exige valor"; NEW=$2; shift 2 ;;
+      --to) [ $# -ge 2 ] || _sp_die_usage "--to exige valor"; TO=$2; shift 2 ;;
+      --story) [ $# -ge 2 ] || _sp_die_usage "--story exige valor"; STORY=$2; shift 2 ;;
+      --summary) [ $# -ge 2 ] || _sp_die_usage "--summary exige valor"; SUMMARY=$2; shift 2 ;;
+      --root) [ $# -ge 2 ] || _sp_die_usage "--root exige valor"; ROOT=$2; shift 2 ;;
+      -h|--help) _sp_usage; exit 0 ;;
+      *) _sp_die_usage "argumento desconhecido: $1" ;;
+    esac
+  done
+  [ -n "$NEW" ] && [ -n "$TO" ] && [ -n "$STORY" ] && [ -n "$SUMMARY" ] \
+    || _sp_die_usage "promote exige --new, --to, --story e --summary"
+  [ -f "$NEW" ] || _sp_die_usage "arquivo inexistente: $NEW"
+  [ -f "$STORY" ] || _sp_die_usage "arquivo inexistente: $STORY"
+  [ -f "$SUMMARY" ] || _sp_die_usage "arquivo inexistente: $SUMMARY"
+  _vp="$(cd "$(dirname "$0")" && pwd)/validate-presentation.sh"
+  [ -f "$_vp" ] || _sp_die_usage "validador ausente: $_vp"
+
+  _rc=0
+  sh "$_vp" --story "$STORY" --inventory "$NEW" --root "$ROOT" >&2 || _rc=1
+  sh "$_vp" --summary --story "$SUMMARY" --inventory "$NEW" --root "$ROOT" >&2 || _rc=1
+  if [ "$_rc" -ne 0 ]; then
+    printf '%s: promote recusado: corrija as violacoes acima; %s nao foi alterado\n' \
+      "$_SP_NAME" "$TO" >&2
+    exit 1
+  fi
+  mv -f "$NEW" "$TO"
+  printf 'PROMOTED|%s\n' "$TO"
+}
+
 [ $# -ge 1 ] || { _sp_usage; exit 2; }
 _cmd=$1
 shift
 case "$_cmd" in
   inventory) _sp_inventory "$@" ;;
   diff) _sp_diff "$@" ;;
+  promote) _sp_promote "$@" ;;
   -h|--help) _sp_usage; exit 0 ;;
   *) _sp_die_usage "subcomando desconhecido: $_cmd" ;;
 esac

@@ -126,6 +126,19 @@ you can review the route, instead of blindly trusting the chain of steps.
   recovery is the same as closing the terminal mid-wave (previous item).
   The obedience evals in `tests/eval/` report a non-zero `claude -p` exit
   as "not evaluable" (exit 2), never as a divergence.
+- **Accept edits mode asks before every `mv`** (issue #284): since Claude
+  Code 2.1.340, in accept edits mode every `mv` that Claude runs through the
+  Bash tool needs approval; headless, background and scheduled runs need an
+  allow rule such as `Bash(mv *)`. Checked on 2.1.340 (2026-12-09) with
+  `claude -p --permission-mode acceptEdits`: a loose `mv` is denied; a skill
+  loaded through the Skill tool whose `allowed-tools` lists `Bash` runs its
+  commands, `mv` included, without a rule; if the Skill call itself is not
+  allowed and Claude follows the `SKILL.md` by hand, even the skill's
+  scripts need allow rules. The cstk catalog never asks Claude for a loose
+  `mv`: moves happen inside scripts (the `presentation` skill promotes its
+  inventory with `scan-project-docs.sh promote`), and
+  `tests/test_skill-loose-mv-lint.sh` fails if a skill, command or agent
+  brings one back. Your own skills that run `mv` directly need the rule.
 - **No native observability of consumed tokens**: the session budget uses
   proxies (wave tool calls, wallclock, state size).
 - **No raw `git push`, no external deploy, no `sudo`**: by the feature's
