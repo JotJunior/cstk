@@ -5,6 +5,22 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.33.1] - 2026-12-11
+
+O menu lateral do painel fica mais curto: seis itens saem da navegacao. As
+telas e as rotas continuam existindo e seguem acessiveis pelos links internos.
+
+### Changed
+
+- **Menu lateral do painel enxuto.** `panel/apps/web/src/components/Sidebar.tsx`
+  deixa de listar Features, Execucoes, Intervencoes, Alertas, Tarefas e
+  Incidentes. "observar" fica com Visao Geral e Projetos; "diagnosticar" com
+  Sessoes, Metricas, Memorias, Busca de Conhecimento, Cheat Sheet e FAQ. Rotas
+  como `/alerts` e `/tasks` seguem registradas em `App.tsx` e alcancaveis pelos
+  links internos (ex.: alertas criticos na Visao Geral). Com o item Alertas fora
+  do menu, o contador de alertas criticos deixa de aparecer na navegacao.
+  `Sidebar.test.ts` atualizado para as 8 rotas.
+
 ## [10.33.0] - 2026-12-10
 
 A skill `presentation` promovia o inventario com um `mv` que o Claude rodava
@@ -9946,6 +9962,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.33.1]: https://github.com/JotJunior/cstk/releases/tag/v10.33.1
 [10.33.0]: https://github.com/JotJunior/cstk/releases/tag/v10.33.0
 [10.32.0]: https://github.com/JotJunior/cstk/releases/tag/v10.32.0
 [10.31.0]: https://github.com/JotJunior/cstk/releases/tag/v10.31.0
