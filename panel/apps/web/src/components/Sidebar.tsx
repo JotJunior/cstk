@@ -18,14 +18,8 @@ interface NavRoute {
 const ROUTES: NavRoute[] = [
   { id: 'overview', label: 'Visão Geral', icon: 'home', path: '/' },
   { id: 'projects', label: 'Projetos', icon: 'folder', path: '/projects' },
-  { id: 'features', label: 'Features', icon: 'git-branch', path: '/features' },
-  { id: 'executions', label: 'Execuções', icon: 'activity', path: '/executions' },
   { id: 'sessions', label: 'Sessões', icon: 'eye', path: '/sessions' },
-  { id: 'interventions', label: 'Intervenções', icon: 'wait', path: '/interventions' },
-  { id: 'alerts', label: 'Alertas', icon: 'alert', path: '/alerts' },
   { id: 'metrics', label: 'Métricas', icon: 'bar', path: '/metrics' },
-  { id: 'tasks', label: 'Tarefas', icon: 'check', path: '/tasks' },
-  { id: 'incidents', label: 'Incidentes', icon: 'zap', path: '/incidents' },
   { id: 'memories', label: 'Memórias', icon: 'doc', path: '/memories' },
   { id: 'search', label: 'Busca de Conhecimento', icon: 'search', path: '/search' },
   { id: 'cheatsheet', label: 'Cheat Sheet', icon: 'help', path: '/cheatsheet' },
@@ -140,7 +134,7 @@ export function Sidebar({
       {/* Navigation */}
       <nav className="nav-section" aria-label="Navegacao principal">
         {!drawerCollapsed && <div className="nav-label">observar</div>}
-        {ROUTES.slice(0, 4).map((route) => (
+        {ROUTES.slice(0, 2).map((route) => (
           <NavItem
             key={route.id}
             route={route}
@@ -151,7 +145,7 @@ export function Sidebar({
         ))}
 
         {!drawerCollapsed && <div className="nav-label" style={{ marginTop: 12 }}>diagnosticar</div>}
-        {ROUTES.slice(4).map((route) => (
+        {ROUTES.slice(2).map((route) => (
           <NavItem
             key={route.id}
             route={route}

@@ -41,14 +41,8 @@ function initTheme(storage: { getItem: (k: string) => string | null }): 'dark' |
 const ROUTES = [
   { id: 'overview', label: 'Visão Geral', icon: 'home', path: '/' },
   { id: 'projects', label: 'Projetos', icon: 'folder', path: '/projects' },
-  { id: 'features', label: 'Features', icon: 'git-branch', path: '/features' },
-  { id: 'executions', label: 'Execuções', icon: 'activity', path: '/executions' },
   { id: 'sessions', label: 'Sessões', icon: 'eye', path: '/sessions' },
-  { id: 'interventions', label: 'Intervenções', icon: 'wait', path: '/interventions' },
-  { id: 'alerts', label: 'Alertas', icon: 'alert', path: '/alerts' },
   { id: 'metrics', label: 'Métricas', icon: 'bar', path: '/metrics' },
-  { id: 'tasks', label: 'Tarefas', icon: 'check', path: '/tasks' },
-  { id: 'incidents', label: 'Incidentes', icon: 'zap', path: '/incidents' },
   { id: 'memories', label: 'Memórias', icon: 'doc', path: '/memories' },
   { id: 'search', label: 'Busca de Conhecimento', icon: 'search', path: '/search' },
   { id: 'cheatsheet', label: 'Cheat Sheet', icon: 'help', path: '/cheatsheet' },
@@ -124,8 +118,8 @@ describe('Sidebar — tema (FR-003, FR-004)', () => {
 });
 
 describe('Sidebar — rotas de navegação (SC-005)', () => {
-  it('4.2.3 todas as 10 rotas têm label para uso como data-tooltip no modo colapsado', () => {
-    expect(ROUTES).toHaveLength(14);
+  it('4.2.3 todas as 8 rotas têm label para uso como data-tooltip no modo colapsado', () => {
+    expect(ROUTES).toHaveLength(8);
     ROUTES.forEach((route) => {
       expect(typeof route.label).toBe('string');
       expect(route.label.length).toBeGreaterThan(0);
@@ -138,7 +132,7 @@ describe('Sidebar — rotas de navegação (SC-005)', () => {
     expect(unique.size).toBe(labels.length);
   });
 
-  it('todas as 10 rotas têm ícone definido', () => {
+  it('todas as 8 rotas têm ícone definido', () => {
     ROUTES.forEach((route) => {
       expect(typeof route.icon).toBe('string');
       expect(route.icon.length).toBeGreaterThan(0);
