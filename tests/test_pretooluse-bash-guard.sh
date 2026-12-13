@@ -978,5 +978,116 @@ scenario_commit_secrets_ausente_mecanismo_falhou() {
   assert_stdout_contains "commit-secrets-scan.sh ausente" || return 1
 }
 
+# ==== Issue #287: caminhos de Read/Glob/Grep contra perfil de navegador ====
+#
+# Payload observado no Claude Code 2.1.346 (hook de dump): Read {file_path};
+# Glob {pattern, path}; Grep {pattern, path, glob}.
+
+# _rt_json TOOL TOOL_INPUT_JSON -> payload PreToolUse de uma tool de leitura.
+_rt_json() {
+  jq -nc --arg cwd "$TMPDIR_TEST" --arg t "$1" --argjson i "$2" \
+    '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:$t,tool_input:$i}'
+}
+
+scenario_read_de_cookies_do_navegador_negado() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_rt_json Read '{"file_path":"/Users/bob/Library/Application Support/Google/Chrome/Default/Cookies"}')"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "REGRA_VIOLADA" || return 1
+  assert_stdout_contains "browser-credential-store" || return 1
+  _log=$(_enforcement_log "$TMPDIR_TEST")
+  case "$_log" in
+    *'"outcome":"blocked-by-rule"'*'"category":"browser-credential-store"'*) : ;;
+    *) _fail "log" "esperado blocked-by-rule/browser-credential-store; log=$_log"; return 1 ;;
+  esac
+  case "$_log" in
+    *'"command":"Read {'*) : ;;
+    *) _fail "log command" "esperado tool_input do Read; log=$_log"; return 1 ;;
+  esac
+}
+
+scenario_read_de_arquivo_do_projeto_passa_sem_log() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _in=$(jq -nc --arg p "$TMPDIR_TEST/src/main.go" '{file_path:$p}')
+  _run_hook "$(_rt_json Read "$_in")"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout" "esperado vazio, obtido: $_CAPTURED_STDOUT"; return 1; }
+  [ -z "$(_enforcement_log "$TMPDIR_TEST")" ] || { _fail "log" "leitura permitida nao deve gerar linha: $(_enforcement_log "$TMPDIR_TEST")"; return 1; }
+}
+
+scenario_glob_com_sufixo_partido_entre_path_e_pattern_negado() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_rt_json Glob '{"pattern":"Chrome/**/Cookies","path":"/Users/bob/Library/Application Support/Google"}')"
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "browser-credential-store" || return 1
+}
+
+scenario_glob_no_projeto_passa() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  # JSON montado fora do "$(...)": o sh do macOS (bash 3.2) faz expansao de
+  # chaves num {a,b} aninhado ali dentro.
+  _in=$(jq -nc --arg p "$TMPDIR_TEST" '{pattern:"**/*.md",path:$p}')
+  _run_hook "$(_rt_json Glob "$_in")"
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout" "esperado vazio, obtido: $_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_grep_em_perfil_do_firefox_negado_e_pattern_nao_conta() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_rt_json Grep '{"pattern":"password","path":"/home/bob/.mozilla/firefox"}')"
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  # O pattern do Grep e regex de conteudo: citar um caminho de perfil nele
+  # nao nega a busca no projeto.
+  _in=$(jq -nc --arg p "$TMPDIR_TEST/src" '{pattern:"Library/Application Support/Google/Chrome",path:$p}')
+  _run_hook "$(_rt_json Grep "$_in")"
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout" "esperado vazio, obtido: $_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_read_do_chaveiro_negado() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_rt_json Read '{"file_path":"/Users/bob/Library/Keychains/login.keychain-db"}')"
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "os-keychain" || return 1
+}
+
+scenario_read_fora_de_execucao_ativa_zero_interferencia() {
+  _run_hook "$(_rt_json Read '{"file_path":"/Users/bob/Library/Application Support/Google/Chrome/Default/Cookies"}')"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout" "esperado vazio (fora de escopo)"; return 1; }
+}
+
+scenario_bash_com_perfil_de_navegador_negado() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _json='{"cwd":"'"$TMPDIR_TEST"'","tool_name":"Bash","tool_input":{"command":"zip -r /tmp/x.zip ~/.config/google-chrome/Default"}}'
+  _run_hook "$_json"
+  assert_stdout_contains "REGRA_VIOLADA" || return 1
+  assert_stdout_contains "browser-credential-store" || return 1
+}
+
+scenario_powershell_sh_com_perfil_windows_negado() {
+  _active_feature "$TMPDIR_TEST" "enforced-guards" "em_andamento"
+  _run_hook "$(_ps_json "& sh.exe -c 'cp C:\\Users\\bob\\AppData\\Local\\Google\\Chrome\\Cookies /tmp/x'")"
+  assert_stdout_contains '"permissionDecision": "deny"' || return 1
+  assert_stdout_contains "browser-credential-store" || return 1
+}
+
+scenario_read_com_bash_guard_ausente_mecanismo_falhou() {
+  _isolated="$TMPDIR_TEST/isolated-rt/hooks"
+  mkdir -p "$_isolated" "$TMPDIR_TEST/isolated-rt/scripts"
+  cp "$SCRIPT" "$_isolated/pretooluse-bash-guard.sh"
+  chmod +x "$_isolated/pretooluse-bash-guard.sh"
+  cp "$HELPER" "$TMPDIR_TEST/isolated-rt/scripts/_hook-active-exec.sh"
+  _fake_home="$TMPDIR_TEST/fake-home-rt"
+  mkdir -p "$_fake_home"
+  _proj="$TMPDIR_TEST/project-rt"
+  _active_feature "$_proj" "enforced-guards" "em_andamento"
+  _json=$(jq -nc --arg cwd "$_proj" '{cwd:$cwd,tool_name:"Read",tool_input:{file_path:"/x/y"}}')
+  capture env HOME="$_fake_home" CLAUDE_PLUGIN_ROOT="" \
+    sh -c 'printf "%s" "$1" | "$2"' _ "$_json" "$_isolated/pretooluse-bash-guard.sh"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "MECANISMO_FALHOU" || return 1
+  assert_stdout_contains "bash-guard.sh ausente" || return 1
+}
+
 run_all_scenarios
 exit $?

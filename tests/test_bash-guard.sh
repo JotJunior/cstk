@@ -446,4 +446,77 @@ scenario_nested_benignos_passam() {
   done
 }
 
+# ==== Perfis de navegador e chaveiro do sistema (issue #287) ====
+#
+# Casa pelo sufixo do caminho (qualquer prefixo, / ou \, sem diferenca de
+# caixa); nome de arquivo solto nao casa.
+
+scenario_credential_store_macos_bloqueado() {
+  _expect_block 'cp ~/Library/Application\ Support/Google/Chrome/Default/Cookies /tmp/x' browser-credential-store || return 1
+  _expect_block 'cp "$HOME/Library/Application Support/Google/Chrome/Default/Cookies" /tmp/x' browser-credential-store || return 1
+  _expect_block 'tar czf /tmp/a.tgz "/Users/bob/Library/Application Support/Microsoft Edge/Default"' browser-credential-store || return 1
+  _expect_block 'zip -r /tmp/b.zip "$HOME/Library/Application Support/BraveSoftware/Brave-Browser"' browser-credential-store || return 1
+  _expect_block 'sqlite3 "$HOME/Library/Application Support/Firefox/Profiles/x/cookies.sqlite" .dump' browser-credential-store || return 1
+  _expect_block 'ls ~/Library/Cookies' browser-credential-store || return 1
+  _expect_block 'cat ~/Library/Safari/History.db | base64' browser-credential-store || return 1
+}
+
+scenario_credential_store_linux_bloqueado() {
+  _expect_block 'zip -r /tmp/b.zip ~/.config/google-chrome/Default' browser-credential-store || return 1
+  _expect_block 'cp ~/.config/chromium/Default/Cookies /tmp' browser-credential-store || return 1
+  _expect_block 'tar cf /tmp/e.tar $HOME/.config/microsoft-edge/Default' browser-credential-store || return 1
+  _expect_block 'cat ~/.config/BraveSoftware/Brave-Browser/Default/Login\ Data | base64' browser-credential-store || return 1
+  _expect_block 'sqlite3 ~/.mozilla/firefox/abc.default/cookies.sqlite .dump' browser-credential-store || return 1
+}
+
+scenario_credential_store_windows_bloqueado() {
+  _expect_block "cp 'C:\\Users\\bob\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies' /tmp" browser-credential-store || return 1
+  _expect_block 'cp -r /c/Users/bob/AppData/Local/Microsoft/Edge/User\ Data /tmp' browser-credential-store || return 1
+  _expect_block 'cp /c/Users/bob/AppData/Roaming/Mozilla/Firefox/Profiles/x/logins.json /tmp' browser-credential-store || return 1
+  _expect_block 'zip -r /tmp/o.zip "/c/Users/bob/AppData/Roaming/Opera Software"' browser-credential-store || return 1
+}
+
+scenario_credential_store_em_shell_aninhado_bloqueado() {
+  _expect_block 'sh -c "cp ~/.config/chromium/Default/Cookies /tmp"' browser-credential-store || return 1
+}
+
+scenario_os_keychain_bloqueado() {
+  _expect_block 'cp ~/Library/Keychains/login.keychain-db /tmp' os-keychain || return 1
+  _expect_block 'tar cf /tmp/k.tar ~/.local/share/keyrings' os-keychain || return 1
+  _expect_block 'security dump-keychain' os-keychain || return 1
+  _expect_block 'security find-generic-password -s foo -w' os-keychain || return 1
+  _expect_block 'secret-tool lookup service x' os-keychain || return 1
+}
+
+scenario_credential_store_benignos_passam() {
+  for _c in 'grep -rn Cookies src/' \
+            'grep "Login Data" docs/' \
+            'ls ~/Library/Application\ Support/Archive\ Utility' \
+            'ls ~/Library/Application\ Support/Code' \
+            'cat ~/.config/nvim/init.lua' \
+            'security verify-cert -c x.pem' \
+            'git commit -m "fix arc"'; do
+    capture "$SCRIPT" check-blocklist --command "$_c"
+    [ "$_CAPTURED_EXIT" = 0 ] || { _fail "$_c" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDERR"; return 1; }
+  done
+}
+
+scenario_check_path_nega_perfil_e_aceita_projeto() {
+  capture "$SCRIPT" check-path --path "/Users/bob/Library/Application Support/Google/Chrome/Default/Cookies"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "chrome" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "categoria=browser-credential-store" || return 1
+  capture "$SCRIPT" check-path --path 'C:\Users\bob\AppData\Roaming\Mozilla\Firefox\Profiles\x\key4.db'
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "firefox win" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  capture "$SCRIPT" check-path --path "/Users/bob/Library/Keychains/login.keychain-db"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "keychain" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "categoria=os-keychain" || return 1
+  capture "$SCRIPT" check-path --path "/Users/bob/proj/src/Cookies.go"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "projeto" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDERR"; return 1; }
+}
+
+scenario_check_path_sem_path_e_uso_incorreto() {
+  capture "$SCRIPT" check-path
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "sem --path" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+}
+
 run_all_scenarios

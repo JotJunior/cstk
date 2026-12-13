@@ -1,9 +1,9 @@
 {
-  "description": "Guardas enforced do cstk: interceptacao de Bash + metricas de tool call + aviso de onda agendada que nao disparou",
+  "description": "Guardas enforced do cstk: interceptacao de Bash e dos caminhos de Read/Glob/Grep + metricas de tool call + aviso de onda agendada que nao disparou",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|Read|Glob|Grep",
         "hooks": [
           {
             "type": "command",

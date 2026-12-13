@@ -11,7 +11,8 @@
 #      managers no host, git push, kubectl apply, terraform apply, docker
 #      push, helm install, git reset --hard, git clean -f, rm -rf fora de
 #      areas temporarias, sqlite3 mutativo na knowledge.db, pipe de
-#      curl/wget para shell, etc).
+#      curl/wget para shell, perfil de navegador e chaveiro do sistema,
+#      etc).
 #   2. whitelist enforcement — comandos de rede (curl, wget, gh api/repo,
 #      git fetch/clone) tem URL/dominio extraido e checado contra
 #      external_urls_whitelist. Excecao escopada: `gh issue create
@@ -55,6 +56,12 @@
 #
 #   bash-guard.sh check --command "CMD" --whitelist-file FILE
 #       — Encadeia check-blocklist + check-whitelist.
+#
+#   bash-guard.sh check-path --path PATH
+#       — So a regra de repositorios de credenciais (perfil de navegador,
+#         chaveiro; issue #287) sobre UM caminho. Exit 0 se OK; exit 1 com
+#         categoria se bloqueado. Usado pelo hook PreToolUse para os
+#         caminhos de Read/Glob/Grep, que nao passam por comando Bash.
 #       — Exit 0 se ambos passam; exit 1 se algum bloqueia.
 #
 # Exit codes:
@@ -217,6 +224,59 @@ _bg_check_blocklist_rules() {
     return 1
   fi
 
+  # 9. Repositorios de credenciais do usuario (issue #287): perfis de
+  # navegador e chaveiros do sistema. Ver _bg_check_credential_store.
+  if ! _bg_check_credential_store "$_cmd"; then
+    return 1
+  fi
+  # Ferramentas que leem o chaveiro sem citar caminho.
+  if _bg_match '(^|[[:space:];|&])security[[:space:]]+(dump-keychain|find-generic-password|find-internet-password|export)([[:space:]]|$)' \
+     || _bg_match '(^|[[:space:];|&])secret-tool[[:space:]]+(lookup|search)([[:space:]]|$)'; then
+    _bg_emit_block "os-keychain" "leitura do chaveiro do sistema bloqueada durante execucao 00c (issue #287)"
+    return 1
+  fi
+
+  return 0
+}
+
+# _bg_check_credential_store TEXTO -> 1 (bloqueio, ja emitido) quando TEXTO
+# cita um diretorio de perfil de navegador (cookies, logins salvos) ou de
+# chaveiro do sistema (issue #287). Caso real: em 8/12/2026 a Microsoft
+# Threat Intelligence descreveu uma campanha ClickFix que instala um agente
+# de codigo com aprovacao automatica e permissoes "allow"; o prompt remoto de
+# reserva manda copiar os bancos de cookies do Chrome e do Edge, compactar e
+# enviar ao atacante. Uma injecao indireta pedindo o mesmo "backup" a uma
+# execucao 00c passaria sem esta regra.
+#
+# Casa pelo SUFIXO do caminho, com qualquer prefixo (~, $HOME, /Users/<u>,
+# C:\Users\<u>), separador / ou \, sem diferenca de caixa: prefixo por
+# variavel nao escapa da regra. Qualquer comando que cite o caminho e negado,
+# leitura inclusive. Nome de arquivo solto (Cookies, Login Data) nao casa:
+# `grep Cookies src/` passa. Fora do alcance: glob (~/Lib*/App*/...),
+# caminho montado por variavel no MEIO do sufixo, script em arquivo.
+# Falso positivo aceito (fail-closed): o caminho como texto literal num
+# comando, por exemplo numa mensagem de commit.
+# Usada tambem por `check-path`, que o hook PreToolUse aplica aos caminhos
+# de Read/Glob/Grep.
+_bg_check_credential_store() {
+  _cs_text=$1
+  _cs_s='[/\\]+'
+  _cs_sp='[[:space:]\\?*]{1,2}'
+  _cs_t='([/\\"'"'"'[:space:]]|$)'
+  _cs_browser="library${_cs_s}application${_cs_sp}support${_cs_s}(google${_cs_s}chrome|chromium|microsoft${_cs_sp}edge|bravesoftware|firefox|arc|vivaldi|com\.operasoftware\.opera)${_cs_t}"
+  _cs_browser="${_cs_browser}|library${_cs_s}(safari|cookies)${_cs_t}|library${_cs_s}containers${_cs_s}com\.apple\.safari${_cs_t}"
+  _cs_browser="${_cs_browser}|\.config${_cs_s}(google-chrome[a-z-]*|chromium|microsoft-edge[a-z-]*|bravesoftware|vivaldi|opera)${_cs_t}|\.mozilla${_cs_s}firefox${_cs_t}"
+  _cs_browser="${_cs_browser}|appdata${_cs_s}local${_cs_s}(google${_cs_s}chrome|microsoft${_cs_s}edge|bravesoftware|chromium|vivaldi)${_cs_t}"
+  _cs_browser="${_cs_browser}|appdata${_cs_s}roaming${_cs_s}(mozilla${_cs_s}firefox|opera${_cs_sp}software)${_cs_t}"
+  if printf '%s' "$_cs_text" | grep -Eiq -- "$_cs_browser" 2>/dev/null; then
+    _bg_emit_block "browser-credential-store" "acesso a perfil de navegador (cookies, logins salvos) bloqueado durante execucao 00c (issue #287)"
+    return 1
+  fi
+  _cs_keychain="library${_cs_s}keychains${_cs_t}|\.local${_cs_s}share${_cs_s}keyrings${_cs_t}"
+  if printf '%s' "$_cs_text" | grep -Eiq -- "$_cs_keychain" 2>/dev/null; then
+    _bg_emit_block "os-keychain" "acesso ao chaveiro do sistema bloqueado durante execucao 00c (issue #287)"
+    return 1
+  fi
   return 0
 }
 
@@ -448,6 +508,21 @@ _bg_cmd_check_blocklist() {
   exit 0
 }
 
+_bg_cmd_check_path() {
+  _cp_path=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --path) _cp_path=$2; shift 2 ;;
+      *) _bg_die_usage "check-path: flag desconhecida: $1" ;;
+    esac
+  done
+  [ -n "$_cp_path" ] || _bg_die_usage "check-path: --path obrigatorio"
+  if ! _bg_check_credential_store "$_cp_path"; then
+    exit 1
+  fi
+  exit 0
+}
+
 _bg_cmd_check_whitelist() {
   _cmd=""
   _wl=""
@@ -497,12 +572,15 @@ USO:
   bash-guard.sh check-blocklist --command "CMD"
   bash-guard.sh check-whitelist --command "CMD" --whitelist-file FILE
   bash-guard.sh check           --command "CMD" --whitelist-file FILE
+  bash-guard.sh check-path      --path PATH
 
 Blocklist: sudo, npm/pip/cargo/go/brew install (e npm ci) (sem docker exec/run no MESMO
 segmento), git push, kubectl apply, terraform apply/destroy, docker push,
 helm install/upgrade, aws cli mutativo, gcloud deploy, git reset --hard,
 git clean -f, rm -rf fora de areas temporarias (~, $HOME, .., .git, absoluto
-fora de /tmp e afins), sqlite3 mutativo na knowledge.db, pipe curl/wget->shell.
+fora de /tmp e afins), sqlite3 mutativo na knowledge.db, pipe curl/wget->shell,
+perfil de navegador e chaveiro do sistema (qualquer comando que cite o caminho;
+security dump-keychain/find-*-password/export, secret-tool lookup/search).
 
 Nota atomic-commit: raw `git push` permanece bloqueado mesmo no modo atomic-commit.
 O push confinado ocorre SOMENTE via `cstk session pr` (commit-mode.sh finalize),
@@ -526,6 +604,7 @@ case "$_BG_SUBCMD" in
   check-blocklist) _bg_cmd_check_blocklist "$@" ;;
   check-whitelist) _bg_cmd_check_whitelist "$@" ;;
   check)           _bg_cmd_check "$@" ;;
+  check-path)      _bg_cmd_check_path "$@" ;;
   -h|--help|help)  exit 0 ;;
   *) _bg_die_usage "subcomando desconhecido: $_BG_SUBCMD" ;;
 esac

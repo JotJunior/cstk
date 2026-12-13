@@ -56,6 +56,15 @@
 # acusa segredo no que o commit levaria. Sem gitleaks instalado o commit
 # passa, e a linha do log sai com categoria `commit-secrets-skipped`.
 #
+# Read/Glob/Grep (issue #287): o mesmo script e registrado para essas tools
+# (matcher `Bash|PowerShell|Read|Glob|Grep`). Elas nao passam por comando
+# Bash, entao so os CAMINHOS do tool_input seguem para
+# `bash-guard.sh check-path`, que nega perfil de navegador (cookies, logins
+# salvos) e chaveiro do sistema com REGRA_VIOLADA. Payload observado no
+# Claude Code 2.1.346 (hook de dump, 2026-12-13): Read {file_path};
+# Glob {pattern, path}; Grep {pattern, path, glob}. Fora de execucao ativa,
+# mesma zero interferencia do Bash.
+#
 # Resolucao de bash-guard.sh/secrets-filter.sh (gap nao coberto pelos
 # artefatos de /plan — resolvido aqui, task 2.1): o hook e provisionado
 # standalone em <projeto>/.claude/hooks/ (data-model.md GuardHookRegistration),
@@ -474,6 +483,11 @@ fi
 
 case "$_PBG_TOOL_NAME" in
   Bash | PowerShell) ;;
+  Read | Glob | Grep)
+    # Sem comando Bash: o campo `command` do log leva o tool_input (passa
+    # pelo mesmo scrub-antes-de-truncar de _pbg_write_log).
+    _PBG_CMD="$_PBG_TOOL_NAME $(printf '%s' "$_PBG_INPUT" | jq -c '.tool_input // {}' 2>/dev/null)"
+    ;;
   *) exit 0 ;;
 esac
 
@@ -541,6 +555,57 @@ case "$_PBG_HAE_RC" in
     # apos dec-039 confirmar com fonte que timeout de PreToolUse = deny).
     _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "hook_active_exec indeterminada (exit $_PBG_HAE_RC)" "mechanism-error"
     _pbg_emit_deny "MECANISMO_FALHOU" "deteccao de execucao ativa indeterminada"
+    ;;
+esac
+
+# ---------- 4.ter Read/Glob/Grep: repositorios de credenciais (issue #287) ----------
+#
+# Caminhos checados: file_path, path, glob, o pattern do Glob (que e caminho)
+# e path + "/" + pattern|glob (o sufixo pode estar partido entre os dois). O
+# pattern do Grep e regex de CONTEUDO e nao e checado. Leitura permitida NAO
+# vira linha de log (Read e a tool mais frequente da execucao); so a negacao
+# e auditada. Limitacao: Glob/Grep com `path` amplo (o home inteiro, por
+# exemplo) que CONTEM um perfil sem cita-lo nao e negado; o Read do arquivo
+# em si segue negado.
+case "$_PBG_TOOL_NAME" in
+  Read | Glob | Grep)
+    if ! _PBG_BASH_GUARD=$(_pbg_resolve_dep "scripts/bash-guard.sh"); then
+      _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "bash-guard.sh ausente ou nao executavel" "mechanism-error"
+      _pbg_emit_deny "MECANISMO_FALHOU" "bash-guard.sh ausente ou nao executavel"
+    fi
+    if ! _pbg_paths=$(printf '%s' "$_PBG_INPUT" | jq -r '
+        .tool_name as $t | (.tool_input // {}) as $i
+        | (if $t == "Glob" then $i.pattern elif $t == "Grep" then $i.glob else null end) as $sub
+        | [ $i.file_path, $i.path, $i.glob,
+            (if $t == "Glob" then $i.pattern else null end),
+            (if (($i.path // "") | type) == "string" and ($i.path // "") != ""
+                and ($sub | type) == "string" and $sub != ""
+             then $i.path + "/" + $sub else null end) ]
+        | .[] | select(type == "string" and . != "")' 2>/dev/null); then
+      _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "tool_input ilegivel" "mechanism-error"
+      _pbg_emit_deny "MECANISMO_FALHOU" "tool_input ilegivel, caminho nao pode ser validado com seguranca"
+    fi
+    # while + heredoc (nao for): o pattern do Glob traz `*`, que o for
+    # expandiria; o loop roda no shell corrente, entao _pbg_emit_deny encerra.
+    while IFS= read -r _pbg_p; do
+      [ -n "$_pbg_p" ] || continue
+      if _pbg_cp_msg=$("$_PBG_BASH_GUARD" check-path --path "$_pbg_p" 2>&1 >/dev/null); then
+        continue
+      else
+        _pbg_cp_rc=$?
+      fi
+      if [ "$_pbg_cp_rc" = 1 ]; then
+        _pbg_category=$(_pbg_category_from_stderr "$_pbg_cp_msg")
+        _pbg_cp_msg=$(_pbg_scrub_text "$_pbg_cp_msg")
+        _pbg_write_log "blocked-by-rule" "$_PBG_CMD" "$_pbg_cp_msg" "$_pbg_category"
+        _pbg_emit_deny "REGRA_VIOLADA" "$_pbg_cp_msg"
+      fi
+      _pbg_write_log "blocked-mechanism-failure" "$_PBG_CMD" "bash-guard.sh check-path retornou exit $_pbg_cp_rc" "mechanism-error"
+      _pbg_emit_deny "MECANISMO_FALHOU" "bash-guard.sh check-path retornou exit $_pbg_cp_rc"
+    done <<EOF
+$_pbg_paths
+EOF
+    exit 0
     ;;
 esac
 
