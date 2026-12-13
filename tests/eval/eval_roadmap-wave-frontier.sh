@@ -38,18 +38,37 @@ _skip() { printf 'SKIP: %s\n' "$*" >&2; exit 2; }
 _bad()  { printf 'DIVERGENCIA: %s\n' "$*" >&2; }
 
 # Divergencia so vale quando a execucao headless terminou bem. `claude -p` com
-# exit != 0 nao terminou, qualquer que seja o codigo. Uma das causas: desde o
-# Claude Code 2.1.337, auto mode que nao conseguiu checar uma acao termina com
-# `is_error: true` e exit 1 (issue #267). CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1
-# so mantem `is_error` falso; o exit 1 pode continuar. Verificado na 2.1.340
-# (issue #278): sem host de permissao a execucao nao fica esperando resposta.
+# exit != 0 nao terminou, qualquer que seja o codigo. Causas conhecidas de
+# exit 1:
+# - desde o Claude Code 2.1.337, auto mode que nao conseguiu checar uma acao
+#   termina com `is_error: true` (issue #267). CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1
+#   so mantem `is_error` falso; o exit 1 pode continuar. Verificado na 2.1.340
+#   (issue #278): sem host de permissao a execucao nao fica esperando resposta.
+# - desde o Claude Code 2.1.346, skill ou comando customizado que nao conseguiu
+#   montar o prompt (por exemplo, o shell embutido falhou) termina sem nenhum
+#   turno (issue #290). Medido na 2.1.346, em saida texto o stdout traz
+#   `Shell command failed for pattern "..."`: e o sinal usado abaixo para citar
+#   a causa, lido antes de o trap apagar o sandbox. Em JSON o mesmo caso sai
+#   com `is_error: false` e `subtype: success`, entao so o exit denuncia.
 # Nesse caso o eval nao mede obediencia: sai 2 (nao avaliavel) com o motivo.
+_PROMPT_BUILD_SIGNAL='Shell command failed for pattern'
 _not_evaluable_rc() {
+  _ne_rc=$1
+  shift
   _say ""
-  _say "claude -p saiu com exit $1: a execucao headless nao terminou bem, entao"
-  _say "a divergencia acima nao prova desobediencia. Uma das causas possiveis:"
-  _say "desde o Claude Code 2.1.337, o exit 1 tambem marca uma acao que o auto"
-  _say "mode nao conseguiu checar (is_error: true). Confira o log antes de repetir."
+  _say "claude -p saiu com exit $_ne_rc: a execucao headless nao terminou bem, entao"
+  _say "a divergencia acima nao prova desobediencia. Causas conhecidas de exit 1:"
+  _say "- desde o Claude Code 2.1.337, uma acao que o auto mode nao conseguiu"
+  _say "  checar (is_error: true);"
+  _say "- desde o Claude Code 2.1.346, uma skill ou um comando que nao conseguiu"
+  _say "  montar o prompt (por exemplo, o shell embutido falhou)."
+  for _ne_log in "$@"; do
+    [ -f "$_ne_log" ] || continue
+    grep -qF "$_PROMPT_BUILD_SIGNAL" "$_ne_log" || continue
+    _say "Causa identificada em $_ne_log: falha ao montar o prompt (2.1.346)."
+    grep -F "$_PROMPT_BUILD_SIGNAL" "$_ne_log" | head -3 | sed 's/^/    | /'
+  done
+  _say "Confira o log antes de repetir."
 }
 
 command -v claude >/dev/null 2>&1 || _skip "claude nao esta no PATH"
@@ -205,7 +224,7 @@ if [ "$_fail" = 0 ]; then
 fi
 
 if [ "${_rc_A:-0}" != 0 ] || [ "${_rc_B:-0}" != 0 ]; then
-  _not_evaluable_rc "A=${_rc_A:-?} B=${_rc_B:-?}"
+  _not_evaluable_rc "A=${_rc_A:-?} B=${_rc_B:-?}" "$LOG_A" "$LOG_B"
   _say "RESULT|eval_roadmap-wave-frontier|nao-avaliavel"
   exit 2
 fi
