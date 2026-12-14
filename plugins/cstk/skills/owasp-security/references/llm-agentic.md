@@ -103,7 +103,7 @@ RAG systems introduce new attack surface:
 
 ### ASI01 — Goal Hijack (modern attack patterns)
 
-Three injection vectors observed in 2025-2026:
+Four injection vectors observed in 2025-2026:
 
 **1. Indirect injection in the wild** — Google reported a +32% rise in indirect injection attempts targeting AI browsing/agent stacks between Nov-2025 and Feb-2026. Web pages, PDFs, calendar invites, and emails are all viable carriers.
 
@@ -111,12 +111,15 @@ Three injection vectors observed in 2025-2026:
 
 **3. Tool-empowered jailbreaks** — model itself refuses, but the attacker chains tools (web fetch → file write → email send) such that **no single tool call** looks malicious. Mitigation: model **trajectories**, not individual calls. Implement cross-tool policy (e.g., "if the agent fetched user-controlled HTML in this session, disable `send_email` until next session").
 
+**4. Remote tasking of an auto-approved agent** — Microsoft Threat Intelligence (Security Blog, Dec 8 2026, "ClickFix campaign targets crypto users with AI coding agent") described a fake-CAPTCHA lure that installs the legitimate OpenCode agent, points it at an attacker config with permissions set to "allow" and runs it with automatic approval. The task comes from a per-device prompt fetched from the attacker's server, with a fallback prompt in a GitHub repository. The fallback, framed as an "emergency backup", copies the Chrome and Edge cookie databases, zips them and uploads them. A second retained prompt targets passwords, browser sessions, wallets and seed phrases; the authors did not observe its use. The same shape applies to any unattended agent with a shell that reads content it does not control (target repository, web pages, issues): an indirect injection asking for that "backup" needs no exploit. **Finding** when all three hold: the agent takes instructions or reads content from a remote source, runs with auto-approval, and can reach the user's home without denying browser profiles, OS keychains and password-manager stores. Missing any of the three, it is a hardening note.
+
 ### ASI02 — Tool Misuse (concrete checklist)
 
 - [ ] Each tool has a **least-privilege scope** (e.g., `read:orders` not `admin:*`).
 - [ ] Tool inputs are validated with **strict schemas** (JSON Schema, Pydantic) — reject extras.
 - [ ] Tool outputs are validated before returning to model (size limits, content type, regex).
 - [ ] Dangerous tools (`run_shell`, `write_file`, `send_email`, `transfer_funds`) require **human approval** or have hard policy filters.
+- [ ] An agent that runs unattended (auto-approval) is denied **reads** of the user's credential stores, for shell and file tools alike: browser profiles (`Cookies`, `Login Data`, `logins.json`, `key4.db`), OS keychains and password-manager vaults. Write-only path guards do not cover this.
 - [ ] Audit log records: agent ID, session ID, prompt hash, tool name, args, result, decision.
 - [ ] Rate limits per tool, per agent, per session.
 

@@ -442,42 +442,47 @@ _retire_agent_usage_hook() {
 
 # _widen_guard_matcher_in <settings_file>
 #
-# Migra o registro do pretooluse-bash-guard.sh de matcher "Bash" para
-# "Bash|PowerShell" (issue #228: os orquestradores ganharam a tool
-# PowerShell). O merge_settings e "target vence" e mantem o array PreToolUse
-# antigo inteiro — sem esta migracao, projetos provisionados antes seguiriam
-# com "Bash" e chamadas PowerShell nao passariam pela guarda. Tira o guard
-# dos grupos "Bash" (grupos que ficam vazios saem; hooks de terceiros no
-# mesmo grupo ficam com "Bash") e o registra num grupo "Bash|PowerShell",
-# preservando timeout. So no arquivo de registro alvo (mesma regra de
-# _retire_agent_usage_in). Best-effort: nunca muda a palavra de estado.
+# Migra o registro do pretooluse-bash-guard.sh dos matchers antigos ("Bash",
+# depois "Bash|PowerShell") para o atual, _HOOKS_GUARD_MATCHER. Historico:
+# issue #228 (os orquestradores ganharam a tool PowerShell) e issue #287 (o
+# guard passou a checar os caminhos de Read/Glob/Grep contra perfis de
+# navegador e chaveiro). O merge_settings e "target vence" e mantem o array
+# PreToolUse antigo inteiro — sem esta migracao, projetos provisionados antes
+# seguiriam com o matcher velho e essas tools nao passariam pela guarda. Tira
+# o guard dos grupos de matcher antigo (grupos que ficam vazios saem; hooks
+# de terceiros no mesmo grupo ficam com o matcher deles) e o registra num
+# grupo de matcher atual, preservando timeout. So no arquivo de registro
+# alvo (mesma regra de _retire_agent_usage_in). Best-effort: nunca muda a
+# palavra de estado.
+_HOOKS_GUARD_MATCHER='Bash|PowerShell|Read|Glob|Grep'
 _widen_guard_matcher_in() {
   _wgm_settings=$1
   [ -f "$_wgm_settings" ] || return 0
   grep -Fq -- 'pretooluse-bash-guard.sh' "$_wgm_settings" 2>/dev/null || return 0
   if ! detect_jq; then
-    log_warn "hooks: confira em $_wgm_settings se o matcher do pretooluse-bash-guard.sh e \"Bash|PowerShell\" (jq ausente)"
+    log_warn "hooks: confira em $_wgm_settings se o matcher do pretooluse-bash-guard.sh e \"$_HOOKS_GUARD_MATCHER\" (jq ausente)"
     return 0
   fi
   _wgm_filter='
     def isguard: ((.command // "") | test($re));
+    def isold: ((.matcher // "") as $m | ["Bash", "Bash|PowerShell"] | index($m) != null);
     if (.hooks.PreToolUse | type) == "array"
-       and any(.hooks.PreToolUse[]; .matcher == "Bash" and any(.hooks[]?; isguard)) then
-      first(.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(isguard)) as $g
+       and any(.hooks.PreToolUse[]; isold and any(.hooks[]?; isguard)) then
+      first(.hooks.PreToolUse[] | select(isold) | .hooks[] | select(isguard)) as $g
       | .hooks.PreToolUse |= (map(
-            if .matcher == "Bash" then .hooks |= map(select(isguard | not)) else . end
+            if isold then .hooks |= map(select(isguard | not)) else . end
           ) | map(select((.hooks | length) > 0)))
-      | if any(.hooks.PreToolUse[]; .matcher == "Bash|PowerShell" and any(.hooks[]?; isguard)) then .
-        else .hooks.PreToolUse += [{"matcher": "Bash|PowerShell", "hooks": [$g]}] end
+      | if any(.hooks.PreToolUse[]; .matcher == $new and any(.hooks[]?; isguard)) then .
+        else .hooks.PreToolUse += [{"matcher": $new, "hooks": [$g]}] end
     else . end'
   _wgm_re='/\.claude/hooks/pretooluse-bash-guard\.sh"?$'
-  jq -e --arg re "$_wgm_re" 'any(.hooks.PreToolUse[]?; .matcher == "Bash" and any(.hooks[]?; (.command // "") | test($re)))' \
+  jq -e --arg re "$_wgm_re" 'any(.hooks.PreToolUse[]?; ((.matcher // "") as $m | ["Bash", "Bash|PowerShell"] | index($m) != null) and any(.hooks[]?; (.command // "") | test($re)))' \
     -- "$_wgm_settings" >/dev/null 2>&1 || return 0
   _wgm_tmp=$(mktemp -- "$(dirname -- "$_wgm_settings")/.cstk-matcher.XXXXXX") || return 0
-  if jq --arg re "$_wgm_re" "$_wgm_filter" -- "$_wgm_settings" > "$_wgm_tmp" 2>/dev/null \
+  if jq --arg re "$_wgm_re" --arg new "$_HOOKS_GUARD_MATCHER" "$_wgm_filter" -- "$_wgm_settings" > "$_wgm_tmp" 2>/dev/null \
      && cp -- "$_wgm_settings" "${_wgm_settings}.bak" \
      && mv -f -- "$_wgm_tmp" "$_wgm_settings"; then
-    log_info "hooks: matcher do pretooluse-bash-guard.sh migrado para \"Bash|PowerShell\" em $_wgm_settings (backup em ${_wgm_settings}.bak)"
+    log_info "hooks: matcher do pretooluse-bash-guard.sh migrado para \"$_HOOKS_GUARD_MATCHER\" em $_wgm_settings (backup em ${_wgm_settings}.bak)"
   else
     rm -f -- "$_wgm_tmp"
     log_warn "hooks: nao consegui migrar o matcher do pretooluse-bash-guard.sh em $_wgm_settings (demais hooks intactos)"
@@ -524,8 +529,9 @@ _hooks_claude_version_gate() {
 #   1c. APOSENTA o hook legado posttooluse-agent-usage.sh (ver
 #      _retire_agent_usage_hook): remove o registro e a copia deixados por
 #      provisionamentos anteriores. BEST-EFFORT.
-#   1d. Migra o matcher do guard de "Bash" para "Bash|PowerShell" em
-#      registros anteriores (_widen_guard_matcher_in). BEST-EFFORT.
+#   1d. Migra o matcher do guard de "Bash" ou "Bash|PowerShell" para
+#      _HOOKS_GUARD_MATCHER em registros anteriores
+#      (_widen_guard_matcher_in). BEST-EFFORT.
 #   2. Mescla <src_dir>/settings.snippet.json em
 #      <dest_claude_root>/settings.json via merge_settings (jq) ou
 #      print_paste_block (fallback sem jq) — mesma mecanica ja testada dos
@@ -625,7 +631,7 @@ apply_guard_hooks() {
       log_info "[dry-run] guard-hooks: removeria o hook aposentado posttooluse-agent-usage.sh (script + registro)"
     fi
     if [ -f "$_agh_settings_dst" ] && grep -Fq -- 'pretooluse-bash-guard.sh' "$_agh_settings_dst" 2>/dev/null; then
-      log_info "[dry-run] guard-hooks: migraria o matcher do pretooluse-bash-guard.sh para \"Bash|PowerShell\" se ainda for \"Bash\""
+      log_info "[dry-run] guard-hooks: migraria o matcher do pretooluse-bash-guard.sh para \"$_HOOKS_GUARD_MATCHER\" se ainda for antigo"
     fi
     if [ "$_agh_with_loose" = 1 ]; then
       if [ -f "$_agh_loose_script" ]; then

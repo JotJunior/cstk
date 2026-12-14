@@ -453,11 +453,13 @@ _assert_retired_in() {
 
 _REAL_HOOKS_SRC="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/hooks"
 
-# ==== Migracao do matcher do guard para Bash|PowerShell (issue #228) ====
+# ==== Migracao do matcher do guard (issues #228 e #287) ====
 #
 # merge_settings e "target vence": sem a migracao, um projeto provisionado
-# com matcher "Bash" seguiria assim e chamadas PowerShell nao passariam pela
-# guarda.
+# com matcher "Bash" ou "Bash|PowerShell" seguiria assim e as chamadas
+# PowerShell, Read, Glob e Grep nao passariam pela guarda.
+GUARD_MATCHER='Bash|PowerShell|Read|Glob|Grep'
+
 
 # _legacy_bash_matcher_settings FILE -> guard sozinho num grupo "Bash" +
 # grupo "Bash" com o guard E um hook de terceiro.
@@ -478,7 +480,7 @@ JSON
 _assert_guard_matcher_widened() {
   _agw_f=$1
   jq -e '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("/.claude/hooks/pretooluse-bash-guard.sh")))]
-         | (length == 1) and (.[0].matcher == "Bash|PowerShell") and (.[0].hooks[0].timeout == 7)' "$_agw_f" >/dev/null \
+         | (length == 1) and (.[0].matcher == $m) and (.[0].hooks[0].timeout == 7)' --arg m "$GUARD_MATCHER" "$_agw_f" >/dev/null \
     || { _fail "matcher do guard" "$(cat "$_agw_f")"; return 1; }
   jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] == ["/opt/terceiro/bash-audit.sh"]' "$_agw_f" >/dev/null \
     || { _fail "hook de terceiro" "$(cat "$_agw_f")"; return 1; }
@@ -493,13 +495,40 @@ scenario_apply_guard_hooks_migra_matcher_bash_para_powershell() {
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "apply exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
   assert_stdout_contains "merged" || return 1
   _assert_guard_matcher_widened "$_dest/settings.json" || return 1
-  assert_stderr_contains "Bash|PowerShell" || return 1
+  assert_stderr_contains "$GUARD_MATCHER" || return 1
   # Idempotente: 2a rodada nao duplica nem altera.
   cp "$_dest/settings.json" "$TMPDIR_TEST/matcher-1.json"
   capture sh -c '. "$CSTK_LIB/hooks.sh" && apply_guard_hooks "$1" "$2" 0' _ "$_REAL_HOOKS_SRC" "$_dest"
   _assert_guard_matcher_widened "$_dest/settings.json" || return 1
   cmp -s "$TMPDIR_TEST/matcher-1.json" "$_dest/settings.json" \
     || { _fail "idempotencia" "$(cat "$_dest/settings.json")"; return 1; }
+}
+
+# Registro da linha #228 ("Bash|PowerShell") com um hook de terceiro no mesmo
+# grupo: o guard vai para o matcher atual (issue #287), o terceiro fica.
+scenario_apply_guard_hooks_migra_matcher_powershell_para_read_glob_grep() {
+  if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
+  _dest="$TMPDIR_TEST/claude-root-matcher-287"
+  mkdir -p "$_dest"
+  cat > "$_dest/settings.json" <<'JSON'
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash|PowerShell", "hooks": [
+        {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/pretooluse-bash-guard.sh", "timeout": 7},
+        {"type": "command", "command": "/opt/terceiro/ps-audit.sh"}
+      ]}
+    ]
+  }
+}
+JSON
+  capture sh -c '. "$CSTK_LIB/hooks.sh" && apply_guard_hooks "$1" "$2" 0' _ "$_REAL_HOOKS_SRC" "$_dest"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "apply exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  jq -e --arg m "$GUARD_MATCHER" '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("/.claude/hooks/pretooluse-bash-guard.sh")))]
+         | (length == 1) and (.[0].matcher == $m) and (.[0].hooks[0].timeout == 7)' "$_dest/settings.json" >/dev/null \
+    || { _fail "matcher do guard" "$(cat "$_dest/settings.json")"; return 1; }
+  jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash|PowerShell") | .hooks[].command] == ["/opt/terceiro/ps-audit.sh"]' "$_dest/settings.json" >/dev/null \
+    || { _fail "hook de terceiro" "$(cat "$_dest/settings.json")"; return 1; }
 }
 
 scenario_apply_guard_hooks_migra_matcher_local_sem_tocar_settings_json() {
@@ -1618,7 +1647,7 @@ scenario_install_registra_tick_ao_lado_de_hook_de_terceiro() {
 
 # Registro antigo do guard com matcher "Bash": o ensure nao cria um segundo
 # registro (dedup por comando em qualquer grupo); a migracao de matcher segue
-# deixando UM guard, em "Bash|PowerShell".
+# deixando UM guard, no matcher atual.
 scenario_install_nao_duplica_guard_com_matcher_antigo() {
   if ! _has_jq; then _error "no_jq" "skip"; return 2; fi
   _cat=$(_hooks_catalog_fixture_real)
@@ -1631,7 +1660,7 @@ scenario_install_nao_duplica_guard_com_matcher_antigo() {
   _s="$_proj/.claude/settings.json"
   jq -e '[.hooks.PreToolUse[] | .matcher as $m | .hooks[]
           | select(.command | endswith("/.claude/hooks/pretooluse-bash-guard.sh")) | $m]
-         == ["Bash|PowerShell"]' "$_s" >/dev/null \
+         == [$m]' --arg m "$GUARD_MATCHER" "$_s" >/dev/null \
     || { _fail "guard duplicado ou matcher errado" "$(jq -c .hooks.PreToolUse "$_s")"; return 1; }
 }
 
