@@ -46,8 +46,17 @@ ação que o auto mode não conseguiu checar, desde o Claude Code 2.1.337 (issue
 falso e não garante exit 0. A 2.1.339 fez o auto mode perguntar em mais casos
 quando o check não roda; verificado na 2.1.340 (issue #278), uma execução sem
 host de permissão não fica esperando resposta, então os evals não precisam de
-timeout por isso. Asserções que passam continuam `conforme`, qualquer que
-seja o exit.
+timeout por isso.
+
+A outra causa conhecida de exit 1 veio na 2.1.346 (issue #290): uma skill ou
+um comando customizado que não consegue montar o prompt, por exemplo quando o
+shell embutido falha, termina sem nenhum turno. Medido na 2.1.346, em saída
+texto o stdout traz `Shell command failed for pattern "..."`; em JSON o mesmo
+caso sai com `is_error: false` e `subtype: success`, então só o exit 1
+denuncia. Os dois evals usam saída texto e procuram essa linha nos logs antes
+de o sandbox ser apagado: quando ela aparece, a mensagem de `nao-avaliavel`
+cita a causa identificada e a linha do log. Asserções que passam continuam
+`conforme`, qualquer que seja o exit.
 
 ## Cenario 9 manual: clarify ponta a ponta com precedente (`clarify-precedent-source`)
 
