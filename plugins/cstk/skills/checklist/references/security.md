@@ -27,6 +27,7 @@ Items exemplo para checklist de qualidade de requisitos de seguranca.
 - Requisitos de validacao de input sao definidos para todos os endpoints? [Cobertura]
 - Sanitizacao contra injection (SQL, XSS, command) esta especificada? [Completude]
 - Tamanho maximo de payloads e definido? [Clareza]
+- Conteudo remoto carregado em runtime (avisos, feeds, config remota) tem origem, transporte (HTTPS) e tratamento de saida especificados? [Completude]
 
 ## Logging e Auditoria
 

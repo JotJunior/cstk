@@ -25,6 +25,8 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 - Depois de mexer nos blocos de prompt de `plugins/cstk/commands/*.md`.
 - Depois de mudar a resolução de tier em `delivery-tier.sh`.
 - Antes de uma release que toque qualquer um dos dois.
+- Depois de mudar o texto da skill `owasp-security` sobre conteúdo remoto em
+  runtime ou sobre vereditos (`eval_owasp-remote-content.sh`).
 
 ## Evals disponíveis
 
@@ -33,6 +35,7 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 | `eval_noninteractive-tier.sh` | `/agente-00c` headless: não trava no warm-up **e** resolve `cloud-public` sem operador | quickstart Cenário 17 |
 | `eval_roadmap-wave-frontier.sh` | `/roadmap-wave` headless: (A) sem `--yes` obedece o fail-safe FR-014 (nada lançado, fim silencioso); (B) com `--yes` e fronteira vazia roda o frontier de verdade e reporta o vazio sem lançar | Camada C do plano de e2e da leva paralela (complementa `tests/test_e2e_roadmap_wave.sh`) |
 | `eval_precedent-calibration.sh` | `cstk recall --precedents` sobre a base REAL (`~/.claude/cstk/knowledge.db`, somente leitura): (A) reapresenta a pergunta dos pares medidos na calibracao (108/112, 242/251 — `blocks.id`, sobrescreva com `EVAL_PAIRS`) e reporta se o par foi recuperado ou colapsado por dedup; (B) imprime o histograma de Jaccard dos vizinhos de uma amostra (`EVAL_SAMPLE`, default 60) para comparar com a research Decision 2. Pula (exit 2) sem `sqlite3` ou sem `knowledge.db` | clarify-precedent-source, quickstart Cenario 8 |
+| `eval_owasp-remote-content.sh` | Skill `owasp-security` como gate de segurança da etapa plan, lida da árvore do repo: (A) um `plan.md` que busca avisos do fornecedor por `http://` e põe a mensagem em `innerHTML` gera achado `confirmed` sobre o feed; (B) o mesmo plano com HTTPS, validação de esquema e `textContent` não gera achado `confirmed` sobre o feed. Dois `claude -p` só com Read/Glob/Grep | issue #286 (caso ExtendThemes) |
 
 ## `claude -p` com exit diferente de 0
 

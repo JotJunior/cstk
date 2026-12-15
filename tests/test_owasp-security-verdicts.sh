@@ -12,6 +12,10 @@
 #   - a regra de cadeia de suprimentos: dependencia nao e achado sozinha, CI e
 #     codigo de autorizacao, checksum da mesma origem nao e integridade
 #     independente; a referencia CICD-SEC-3 aponta para ela
+#   - conteudo remoto carregado em runtime (issue #286, caso ExtendThemes): o
+#     checklist, a regra de relato, o par UNSAFE/SAFE, o "Watch for" de PHP, a
+#     API10 e o item do checklist de requisitos. O caso do gate com um plan.md
+#     de exemplo e eval fora do gate: tests/eval/eval_owasp-remote-content.sh
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -84,6 +88,39 @@ scenario_regras_de_dependencias_ci_e_release() {
     || { _fail "regra do checksum da mesma origem ausente" ""; return 1; }
   grep -q 'Dependencies, CI and release' "$REPO_ROOT/plugins/cstk/skills/owasp-security/references/api-cicd.md" \
     || { _fail "api-cicd.md (CICD-SEC-3) sem apontar a regra" ""; return 1; }
+}
+
+scenario_conteudo_remoto_em_runtime() {
+  _c=$(sed -n '/^### Remote Content at Runtime$/,/^### Authentication & Sessions$/p' "$SKILL")
+  [ -n "$_c" ] || { _fail "checklist sem a subsecao Remote Content at Runtime" ""; return 1; }
+  for _r in 'untrusted input' '`http://`' '`innerHTML`' '`dangerouslySetInnerHTML`' \
+            '`v-html`' 'PHP `echo`/`print`' 'escapes on render'; do
+    printf '%s\n' "$_c" | grep -qF -- "$_r" \
+      || { _fail "checklist de conteudo remoto sem: $_r" ""; return 1; }
+  done
+  _j=$(_section | tr '\n' ' ')
+  printf '%s\n' "$_j" | grep -q 'Content fetched at runtime opens a new boundary' \
+    || { _fail "regra de relato do conteudo remoto ausente em Dependencies, CI and release" ""; return 1; }
+  printf '%s\n' "$_j" | grep -q 'With HTTPS and escaping at output *there is no such path, so it is a hardening note' \
+    || { _fail "regra sem o caso seguro como nota de hardening" "sem isso o gate acusa falso positivo"; return 1; }
+  _p=$(sed -n '/^### Remote Content Rendering$/,/^### Fail-Closed Pattern$/p' "$SKILL")
+  for _r in "fetch('http://vendor.example/notices')" 'banner.innerHTML = n.message' \
+            "fetch('https://vendor.example/notices')" 'banner.textContent' \
+            "echo wpautop(\$notice['message']);" "echo wp_kses_post(wpautop(\$notice['message']));"; do
+    printf '%s\n' "$_p" | grep -qF -- "$_r" \
+      || { _fail "par UNSAFE/SAFE sem: $_r" ""; return 1; }
+  done
+  sed -n '/^### PHP$/,/^### Go$/p' "$SKILL" | grep -q '^\*\*Watch for:\*\*.*`wpautop()`' \
+    || { _fail "Watch for de PHP sem wpautop() de dado remoto" ""; return 1; }
+  _api="$REPO_ROOT/plugins/cstk/skills/owasp-security/references/api-cicd.md"
+  _a=$(sed -n '/^### API10/,/^## OWASP Top 10 CI\/CD/p' "$_api")
+  for _r in 'runtime channels of your own component vendors' 'ExtendThemes' 'Dependencies, CI and release'; do
+    printf '%s\n' "$_a" | grep -qF -- "$_r" \
+      || { _fail "api-cicd.md API10 sem: $_r" ""; return 1; }
+  done
+  grep -q 'Conteudo remoto carregado em runtime .* transporte (HTTPS) e tratamento de saida' \
+    "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
+    || { _fail "checklist/references/security.md sem o item de conteudo remoto" ""; return 1; }
 }
 
 run_all_scenarios

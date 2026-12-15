@@ -5,6 +5,50 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.34.0] - 2026-12-15
+
+Dois ataques publicados em dezembro de 2026 viram protecao no toolkit: o guard
+das execucoes 00c passa a negar leitura de perfis de navegador e de chaveiros
+do sistema (issue #287), e a skill `owasp-security` passa a tratar conteudo
+remoto carregado em runtime como entrada nao confiavel (issue #286). Os evals
+headless tambem reconhecem a falha ao montar o prompt do Claude Code 2.1.346
+(issue #290).
+
+### Added
+
+- **Guard nega perfis de navegador e chaveiros durante execucoes 00c.**
+  `bash-guard.sh` ganha as categorias `browser-credential-store` (Chrome,
+  Chromium, Edge, Brave, Firefox, Arc, Vivaldi, Opera e Safari, nos caminhos
+  que cada um usa em macOS, Linux e Windows) e `os-keychain`
+  (`Library/Keychains`, `.local/share/keyrings`, `security find-*-password`/`dump-keychain`/`export`
+  e `secret-tool lookup`/`search`), alem do subcomando `check-path --path P`.
+- **Conteudo remoto em runtime na `owasp-security`.** Subsecao "Remote Content
+  at Runtime" no checklist, regra de relato em "Dependencies, CI and release"
+  (HTTPS com escape na saida e nota de hardening, nao achado), par UNSAFE/SAFE
+  em JavaScript e PHP, e o caso ExtendThemes na API10 de
+  `references/api-cicd.md`. `checklist/references/security.md` ganha o item de
+  requisito correspondente.
+- **Eval `tests/eval/eval_owasp-remote-content.sh`** (fora do gate de release):
+  confere se a skill acusa um `plan.md` com feed por `http://` e `innerHTML` e
+  nao acusa a versao segura do mesmo plano.
+
+### Changed
+
+- **O hook `pretooluse-bash-guard.sh` tambem cobre Read, Glob e Grep.** O
+  matcher passa a `Bash|PowerShell|Read|Glob|Grep` no plugin e no snippet
+  classico. Fora de execucao 00c ativa, nada muda. No caminho classico, rode
+  `cstk hooks install` em cada projeto: ele migra o matcher antigo em
+  `settings.json`, preserva hooks de terceiros e grava um `.bak`.
+- **`owasp-security`, ASI01**: quarto vetor de injecao, tarefa remota entregue a
+  um agente com aprovacao automatica.
+
+### Fixed
+
+- **Evals headless citam a falha ao montar o prompt.**
+  `eval_noninteractive-tier.sh` e `eval_roadmap-wave-frontier.sh` procuram
+  `Shell command failed for pattern` no log e citam essa causa quando o
+  `claude -p` sai com exit 1; o resultado continua `nao-avaliavel`.
+
 ## [10.33.1] - 2026-12-11
 
 O menu lateral do painel fica mais curto: seis itens saem da navegacao. As
@@ -9962,6 +10006,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.34.0]: https://github.com/JotJunior/cstk/releases/tag/v10.34.0
 [10.33.1]: https://github.com/JotJunior/cstk/releases/tag/v10.33.1
 [10.33.0]: https://github.com/JotJunior/cstk/releases/tag/v10.33.0
 [10.32.0]: https://github.com/JotJunior/cstk/releases/tag/v10.32.0
