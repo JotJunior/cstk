@@ -55,6 +55,19 @@ When reviewing code, check for these issues:
 - [ ] Input length limits enforced
 - [ ] Allowlist validation preferred over denylist
 
+### Remote Content at Runtime
+Content the product fetches while it runs (vendor notices, news feeds, banners,
+remote config, feature flags, changelogs) is untrusted input, even when it
+comes from the vendor of a component you trust. An intact package still renders
+whatever its vendor's channel sends.
+- [ ] Remote content treated as untrusted input, not as part of the product
+- [ ] Fetched over HTTPS with certificate verification; `http://` in a feed, notice or remote-config URL is a signal to flag
+- [ ] Escaped, or sanitized with an allowlist, at output (server and client): no `innerHTML`, `dangerouslySetInnerHTML`, `v-html`, `document.write`, or PHP `echo`/`print` of a remote field without escaping
+- [ ] Cache stores the raw data and escapes on render, or validates the schema before storing
+
+How to report it: [Dependencies, CI and release](#dependencies-ci-and-release).
+Example: [Remote Content Rendering](#remote-content-rendering).
+
 ### Authentication & Sessions
 - [ ] Passwords hashed with Argon2id / bcrypt cost ≥ 12 (never MD5/SHA1)
 - [ ] Passwords ≥ 15 chars at AAL2, no composition rules, no periodic rotation (NIST 800-63B-4)
@@ -188,6 +201,17 @@ easy to skip, so spell it out:
   usually not in the repository. Check the package manager and host defaults
   for the pinned version; when they are not visible, write the missing fact
   instead of assuming the default.
+- **Content fetched at runtime opens a new boundary.** A component that
+  fetches notices, banners or remote config from its vendor treats that channel
+  as part of the product. Lockfiles, hashes and signatures do not see it: the
+  installed artifact is intact and the hostile content arrives later. Write the
+  finding with the whole path: **who** controls the feed or the network path
+  (the vendor's server, or anyone on the path when the fetch uses `http://`),
+  **which input** (the message field), **which control fails** (no TLS, no
+  escaping at output) and **what result** (script in the session of whoever
+  views the page, such as an administrator). With HTTPS and escaping at output
+  there is no such path, so it is a hardening note. Real case: the ExtendThemes
+  WordPress plugins, December 2026 (`references/api-cicd.md`, API10).
 
 ### Report format
 
@@ -290,6 +314,26 @@ def handle_error(e):
     error_id = uuid.uuid4()
     logger.exception(f"Error {error_id}: {e}")
     return {"error": "An error occurred", "id": str(error_id)}, 500
+```
+
+### Remote Content Rendering
+```javascript
+// UNSAFE - plain HTTP, remote field rendered as HTML
+fetch('http://vendor.example/notices')
+  .then(r => r.json())
+  .then(n => { banner.innerHTML = n.message })
+
+// SAFE - HTTPS, rendered as text (or sanitized with an allowlist)
+fetch('https://vendor.example/notices')
+  .then(r => r.json())
+  .then(n => { banner.textContent = String(n.message ?? '') })
+```
+```php
+// UNSAFE - remote field printed as HTML
+echo wpautop($notice['message']);
+
+// SAFE - allowlist sanitizer at output
+echo wp_kses_post(wpautop($notice['message']));
 ```
 
 ### Fail-Closed Pattern
@@ -501,7 +545,7 @@ include($_GET['page'] . '.php');
 // SAFE: Allowlist pages
 $allowed = ['home', 'about']; include(in_array($page, $allowed) ? "$page.php" : 'home.php');
 ```
-**Watch for:** `==` vs `===`, `include/require`, `unserialize()`, `preg_replace` with `/e`, `extract()`
+**Watch for:** `==` vs `===`, `include/require`, `unserialize()`, `preg_replace` with `/e`, `extract()`, `echo`/`print`/`wpautop()` of data fetched from a remote feed without `esc_html()`/`wp_kses_post()`
 
 ---
 

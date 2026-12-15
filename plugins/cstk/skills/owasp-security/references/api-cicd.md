@@ -128,6 +128,11 @@ You call a third-party API. Their response is JSON. You feed it into your DB / t
 - Escape on output, not on input.
 - Treat third-party APIs like user input.
 - Pin the third-party host (cert pinning, IP allowlist) where reasonable.
+- **"Third party" includes the runtime channels of your own component vendors**: notice feeds, banners, remote config, changelogs. Fetch them over HTTPS; on a plain `http://` channel anyone on the network path can deliver content.
+
+Case (December 2026): eight ExtendThemes WordPress plugins, among them Kubio AI Page Builder, Colibri Page Builder and Mesmerize Companion, fetched promotional notices from vendor endpoints, cached them and printed the `message` field in wp-admin through `wpautop()` without output escaping; four older plugins of the set fetched the feed over plain HTTP. Poisoned notices ran JavaScript in administrators' browsers, created a visible administrator and a hidden one, and sent the login URLs out. The plugin source on WordPress.org was not modified, so no lockfile, hash or signature had anything to catch. Reported by Théophile Bellintani to Wordfence on December 6, 2026; sources: [SecurityOnline](https://securityonline.info/extendthemes-supply-chain-compromise-kubio/), [GBHackers](https://gbhackers.com/wordpress-supply-chain/).
+
+How to report it with a verdict: SKILL.md, "Dependencies, CI and release" (runtime content bullet).
 
 ---
 

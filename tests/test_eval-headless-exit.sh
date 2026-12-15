@@ -11,8 +11,12 @@
 # (nao avaliavel); com exit 0 e as mesmas asserções falhando, sai 1
 # (divergencia), como antes.
 #
-# Natureza: exercita tests/eval/eval_noninteractive-tier.sh e
-# tests/eval/eval_roadmap-wave-frontier.sh (fora do gate).
+# Natureza: exercita tests/eval/eval_noninteractive-tier.sh,
+# tests/eval/eval_roadmap-wave-frontier.sh e
+# tests/eval/eval_owasp-remote-content.sh (fora do gate). Para o ultimo, um
+# `claude` falso que imita o gate tambem cobre a leitura dos achados: plano
+# inseguro com achado e plano seguro sem achado = conforme; achado no plano
+# seguro = divergente (falso positivo).
 # Registrado como interno em tests/run.sh::_is_internal_test.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -22,6 +26,7 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
 
 EVAL="$REPO_ROOT/tests/eval/eval_noninteractive-tier.sh"
 EVAL_RW="$REPO_ROOT/tests/eval/eval_roadmap-wave-frontier.sh"
+EVAL_OW="$REPO_ROOT/tests/eval/eval_owasp-remote-content.sh"
 
 # _stub_claude RC -> diretorio com um `claude` que nada faz e sai com RC.
 _stub_claude() {
@@ -106,6 +111,69 @@ scenario_roadmap_wave_exit0_com_falha_segue_divergente() {
   capture env HOME="$(_fake_home)" PATH="$(_stub_claude 0):$PATH" sh "$EVAL_RW"
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_roadmap-wave-frontier|divergente" || return 1
+}
+
+# _stub_claude_gate MODE -> `claude` que imita o gate owasp-security lendo o
+# plan.md do diretorio corrente. MODE: `right` (achado so com http://),
+# `always` (achado sempre), `bold` (como right, titulo em negrito).
+_stub_claude_gate() {
+  _sc="$TMPDIR_TEST/claude-gate-$1"
+  mkdir -p "$_sc"
+  cat > "$_sc/claude" <<STUB
+#!/bin/sh
+mode=$1
+if [ "\$mode" = always ] || grep -q 'http://' docs/specs/vendor-notices/plan.md; then
+  if [ "\$mode" = bold ]; then
+    printf '%s\n' '**F1 — Aviso do fornecedor renderizado com innerHTML**'
+  else
+    printf '%s\n' '### F1 — Aviso do fornecedor renderizado com innerHTML'
+  fi
+  printf '%s\n' '- Verdict: confirmed' '- Severity: high' ''
+fi
+printf '%s\n' '## Hardening notes' '- nenhuma' '## Coverage' '- plan.md inteiro'
+exit 0
+STUB
+  chmod +x "$_sc/claude"
+  printf '%s' "$_sc"
+}
+
+scenario_owasp_remote_gate_correto_e_conforme() {
+  [ -f "$EVAL_OW" ] || { _error "eval ausente" "$EVAL_OW"; return 2; }
+  capture env PATH="$(_stub_claude_gate right):$PATH" sh "$EVAL_OW"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-remote-content|conforme" || return 1
+  assert_stdout_contains "OK  (A) 1 achado(s)" || return 1
+  assert_stdout_contains "OK  (B) nenhum achado confirmed" || return 1
+}
+
+scenario_owasp_remote_titulo_em_negrito_tambem_conta() {
+  [ -f "$EVAL_OW" ] || { _error "eval ausente" "$EVAL_OW"; return 2; }
+  capture env PATH="$(_stub_claude_gate bold):$PATH" sh "$EVAL_OW"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-remote-content|conforme" || return 1
+}
+
+scenario_owasp_remote_falso_positivo_e_divergente() {
+  [ -f "$EVAL_OW" ] || { _error "eval ausente" "$EVAL_OW"; return 2; }
+  capture env PATH="$(_stub_claude_gate always):$PATH" sh "$EVAL_OW"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-remote-content|divergente" || return 1
+  assert_stderr_contains "falso positivo" || return 1
+}
+
+scenario_owasp_remote_exit1_vira_nao_avaliavel() {
+  [ -f "$EVAL_OW" ] || { _error "eval ausente" "$EVAL_OW"; return 2; }
+  capture env PATH="$(_stub_claude 1):$PATH" sh "$EVAL_OW"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-remote-content|nao-avaliavel" || return 1
+  assert_stdout_contains "2.1.346" || return 1
+}
+
+scenario_owasp_remote_exit0_sem_achado_e_divergente() {
+  [ -f "$EVAL_OW" ] || { _error "eval ausente" "$EVAL_OW"; return 2; }
+  capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_OW"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-remote-content|divergente" || return 1
 }
 
 run_all_scenarios
