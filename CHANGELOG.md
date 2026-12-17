@@ -5,6 +5,20 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.34.1] - 2026-12-17
+
+Corrige as unidades da contagem de tokens no painel: o pedido original citava
+`G` para bilhoes, e o correto e `b`, com os tres sufixos em minusculo.
+
+### Changed
+
+- **Tokens do painel em k/m/b.** `fmtTokens` (`panel/apps/web/src/lib/format.ts`)
+  troca os sufixos `K`/`M`/`G` por `k`/`m`/`b`: `12.3K` -> `12.3k`, `4.06M` ->
+  `4.06m`, `5.1G` -> `5.1b`. Casas decimais, remocao de zeros a direita e subida
+  de unidade no arredondamento seguem como na 10.30.1; acima de `b` o valor
+  continua em `b`. Testes ajustados em `agent-usage.test.ts` e
+  `otel-usage.test.ts`.
+
 ## [10.34.0] - 2026-12-15
 
 Dois ataques publicados em dezembro de 2026 viram protecao no toolkit: o guard
@@ -10006,6 +10020,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.34.1]: https://github.com/JotJunior/cstk/releases/tag/v10.34.1
 [10.34.0]: https://github.com/JotJunior/cstk/releases/tag/v10.34.0
 [10.33.1]: https://github.com/JotJunior/cstk/releases/tag/v10.33.1
 [10.33.0]: https://github.com/JotJunior/cstk/releases/tag/v10.33.0

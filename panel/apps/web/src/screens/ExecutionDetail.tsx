@@ -59,7 +59,7 @@ function fmtTimestamp(iso: string | null | undefined): string {
  * main + subagentes) e, sem telemetria, o hook de spawn (v10). Ver
  * `lib/token-source.ts` para o porque da preferencia.
  * Os estados nao colapsam em "0":
- *   medido            -> "7.2M" (+ "*" quando a amostra v10 e parcial)
+ *   medido            -> "7.23m" (+ "*" quando a amostra v10 e parcial)
  *   coletado sem dado -> "s/ dado" (houve spawn, nenhum reportou uso)
  *   nao coletado      -> "—" (nenhuma das duas fontes coletou)
  */

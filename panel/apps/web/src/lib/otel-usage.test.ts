@@ -184,13 +184,13 @@ describe('celula de token da onda — fonte OTel', () => {
   };
 
   it('onda com telemetria exibe o token, mesmo sem hook de spawn', () => {
-    expect(waveUsageLabel(OTEL_ONLY)).toBe('7.23M');
+    expect(waveUsageLabel(OTEL_ONLY)).toBe('7.23m');
     expect(waveUsageTip(OTEL_ONLY)).toContain('telemetria OTel');
   });
 
   it('OTel vence a fonte v10 quando as duas mediram', () => {
     const both: WaveDTO = { ...OTEL_ONLY, agentSpawnsTotal: 2, agentSpawnsWithUsage: 2, agentTotalTokens: 4_100 };
-    expect(waveUsageLabel(both)).toBe('7.23M');
+    expect(waveUsageLabel(both)).toBe('7.23m');
   });
 
   it('sem nenhuma das duas fontes continua travessao, nunca 0', () => {
