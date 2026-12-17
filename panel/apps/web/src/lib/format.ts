@@ -27,16 +27,16 @@ export function fmtDur(sec: number | null | undefined): string {
 
 /** Escalas de `fmtTokens`, da maior para a menor (casas decimais por unidade). */
 const TOKEN_UNITS: ReadonlyArray<{ div: number; suffix: string; digits: number }> = [
-  { div: 1_000_000_000, suffix: 'G', digits: 2 },
-  { div: 1_000_000, suffix: 'M', digits: 2 },
-  { div: 1_000, suffix: 'K', digits: 1 },
+  { div: 1_000_000_000, suffix: 'b', digits: 2 },
+  { div: 1_000_000, suffix: 'm', digits: 2 },
+  { div: 1_000, suffix: 'k', digits: 1 },
 ];
 
 /**
- * Contagem de tokens compacta: "812" | "12.3K" | "4.06M" | "5.1G".
- * Zeros a direita sao removidos ("5.10G" → "5.1G"). Quando o arredondamento
- * chega a 1000 da unidade, sobe para a proxima (999_999_999 → "1G", nunca
- * "1000M"). Acima de G o valor continua em G ("5100G").
+ * Contagem de tokens compacta: "812" | "12.3k" | "4.06m" | "5.1b".
+ * Zeros a direita sao removidos ("5.10b" → "5.1b"). Quando o arredondamento
+ * chega a 1000 da unidade, sobe para a proxima (999_999_999 → "1b", nunca
+ * "1000m"). Acima de b o valor continua em b ("5100b").
  * `null` → "—" (nunca "0": ausencia de medicao nao e consumo zero —
  * Principio III; ver AgentUsageRollup em @cstk-panel/shared-types).
  */

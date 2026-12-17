@@ -130,11 +130,11 @@ describe('sumAgentUsage — soma preservando ausencia', () => {
 
 describe('celula de token da onda', () => {
   it('medida parcial ganha marcador de amostra', () => {
-    expect(waveUsageLabel(MEASURED)).toBe('248.5K *');
+    expect(waveUsageLabel(MEASURED)).toBe('248.5k *');
   });
 
   it('medida integral nao ganha marcador', () => {
-    expect(waveUsageLabel({ ...MEASURED, agentSpawnsWithUsage: 4 })).toBe('248.5K');
+    expect(waveUsageLabel({ ...MEASURED, agentSpawnsWithUsage: 4 })).toBe('248.5k');
   });
 
   it('coletado sem dado nao vira 0', () => {
@@ -151,19 +151,19 @@ describe('celula de token da onda', () => {
 describe('formatadores', () => {
   it('fmtTokens compacta sem perder ordem de grandeza', () => {
     expect(fmtTokens(812)).toBe('812');
-    expect(fmtTokens(12_340)).toBe('12.3K');
-    expect(fmtTokens(4_060_000)).toBe('4.06M');
-    expect(fmtTokens(5_100_000_000)).toBe('5.1G');
-    expect(fmtTokens(12_345_678_901)).toBe('12.35G');
+    expect(fmtTokens(12_340)).toBe('12.3k');
+    expect(fmtTokens(4_060_000)).toBe('4.06m');
+    expect(fmtTokens(5_100_000_000)).toBe('5.1b');
+    expect(fmtTokens(12_345_678_901)).toBe('12.35b');
   });
 
   it('fmtTokens remove zeros a direita e sobe de unidade no arredondamento', () => {
-    expect(fmtTokens(5_000_000_000)).toBe('5G');
-    expect(fmtTokens(2_500_000)).toBe('2.5M');
-    expect(fmtTokens(12_000)).toBe('12K');
-    expect(fmtTokens(999_960)).toBe('1M');          // nunca "1000K"
-    expect(fmtTokens(999_999_999)).toBe('1G');      // nunca "1000M"
-    expect(fmtTokens(5_100_000_000_000)).toBe('5100G'); // G e o teto
+    expect(fmtTokens(5_000_000_000)).toBe('5b');
+    expect(fmtTokens(2_500_000)).toBe('2.5m');
+    expect(fmtTokens(12_000)).toBe('12k');
+    expect(fmtTokens(999_960)).toBe('1m');          // nunca "1000k"
+    expect(fmtTokens(999_999_999)).toBe('1b');      // nunca "1000m"
+    expect(fmtTokens(5_100_000_000_000)).toBe('5100b'); // b e o teto
   });
 
   it('fmtTokens(null) e travessao — nao "0"', () => {
