@@ -31,6 +31,11 @@
 #          longevo expoe mais de uma sessao) nao contaminam o delta: a
 #          sessao congelada e ignorada e o resultado e atribuido a UNICA
 #          sessao que cresceu entre os snapshots.
+#   INV-8: custo por skill (issue #297). `skill_name` vira a 5a coluna do
+#          snapshot e o delta ganha `by_skill`/`without_skill`. Os dois sao
+#          null (nao medido, nunca 0) quando algum snapshot nao tem a
+#          coluna ou quando nenhum scrape trouxe o label; o total da onda
+#          continua igual nesses casos.
 #
 # As fixtures reproduzem o formato REAL do exporter Prometheus do Claude
 # Code 2.1.220 (ordem dos labels inclusive — `terminal_type` antes de
@@ -98,9 +103,9 @@ scenario_type_nao_colide_com_terminal_type() {
   _fixture "$_fx" "sess-1" 1.0 0.5 100 20
   _snap "$_sd" end "$_fx"
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "snapshot exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
-  grep -q "	input	100$" "$_sd/otel-end.tsv" \
+  grep -q "	input	-	100$" "$_sd/otel-end.tsv" \
     || { _fail "type=input" "esperado linha com type input; obtido: $(cat "$_sd/otel-end.tsv")"; return 1; }
-  grep -q "	output	20$" "$_sd/otel-end.tsv" \
+  grep -q "	output	-	20$" "$_sd/otel-end.tsv" \
     || { _fail "type=output" "esperado linha com type output"; return 1; }
   # O valor do terminal JAMAIS pode aparecer como tipo de token.
   grep -q "ghostty" "$_sd/otel-end.tsv" \
@@ -299,6 +304,132 @@ scenario_delta_snapshot_legado_4col_vira_null() {
     || { _fail "null" "snapshot legado deve dar null, obtido '$_CAPTURED_STDOUT'"; return 1; }
   printf '%s' "$_CAPTURED_STDERR" | grep -q "formato antigo" \
     || { _fail "stderr" "faltou aviso de formato antigo"; return 1; }
+  return 0
+}
+
+# ==== INV-8: custo por skill (issue #297) ====
+
+scenario_snapshot_grava_skill_e_header_do_label() {
+  _sd="$TMPDIR_TEST/sk-snap"; mkdir -p "$_sd"
+  _fx="$TMPDIR_TEST/sk-snap.txt"
+  {
+    _cost_line sess-k main "claude-opus-5" 0.5 ',skill_name="owasp-security"'
+    _cost_line sess-k main "claude-opus-5" 1.0
+  } > "$_fx"
+  _snap "$_sd" end "$_fx"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "snapshot exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  grep -q "^# skill_label	1$" "$_sd/otel-end.tsv" \
+    || { _fail "header" "esperado '# skill_label 1'; obtido: $(cat "$_sd/otel-end.tsv")"; return 1; }
+  grep -q "	cost	owasp-security	0.5$" "$_sd/otel-end.tsv" \
+    || { _fail "coluna skill" "linha com skill ausente"; return 1; }
+  grep -q "	cost	-	1.0$" "$_sd/otel-end.tsv" \
+    || { _fail "coluna skill vazia" "linha sem skill deveria ter '-'"; return 1; }
+  _fx2="$TMPDIR_TEST/sk-snap2.txt"
+  _cost_line sess-k main "claude-opus-5" 1.0 > "$_fx2"
+  _snap "$_sd" start "$_fx2"
+  grep -q "^# skill_label	0$" "$_sd/otel-start.tsv" \
+    || { _fail "header sem label" "esperado '# skill_label 0'"; return 1; }
+  return 0
+}
+
+scenario_delta_by_skill_separa_skill_de_sem_skill() {
+  _sd="$TMPDIR_TEST/sk-delta"; mkdir -p "$_sd"
+  _fs="$TMPDIR_TEST/sk-s.txt"; _fe="$TMPDIR_TEST/sk-e.txt"
+  {
+    _cost_line sess-k main "claude-opus-5" 1.0
+    _tok_line  sess-k main "claude-opus-5" input 100
+  } > "$_fs"
+  {
+    _cost_line sess-k main "claude-opus-5" 1.5
+    _tok_line  sess-k main "claude-opus-5" input 150
+    _cost_line sess-k main "claude-opus-5" 2.0 ',skill_name="owasp-security"'
+    _tok_line  sess-k main "claude-opus-5" input 300 ',skill_name="owasp-security"'
+    _tok_line  sess-k main "claude-opus-5" output 40 ',skill_name="owasp-security"'
+    _cost_line sess-k main "claude-sonnet-5" 0.25 ',skill_name="plan"'
+  } > "$_fe"
+  _snap "$_sd" start "$_fs"
+  _snap "$_sd" end   "$_fe"
+  capture sh "$SCRIPT" delta --state-dir "$_sd"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "delta exit" "$_CAPTURED_EXIT / $_CAPTURED_STDERR"; return 1; }
+  _o=$_CAPTURED_STDOUT
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill["owasp-security"].cost_usd')" = "2" ] \
+    || { _fail "owasp cost" "obtido $(printf '%s' "$_o" | jq -c .by_skill)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill["owasp-security"].total_tokens')" = "340" ] \
+    || { _fail "owasp tokens" "esperado 340 (300+40)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill.plan.cost_usd')" = "0.25" ] \
+    || { _fail "plan cost" "esperado 0.25"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.without_skill.cost_usd')" = "0.5" ] \
+    || { _fail "sem skill cost" "esperado 0.5 (1.5-1.0), obtido $(printf '%s' "$_o" | jq -c .without_skill)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.without_skill.total_tokens')" = "50" ] \
+    || { _fail "sem skill tokens" "esperado 50"; return 1; }
+  # O total nao muda: 0.5 + 2.0 + 0.25 de custo; 50 + 340 de tokens.
+  [ "$(printf '%s' "$_o" | jq -r '.total_cost_usd')" = "2.75" ] \
+    || { _fail "total cost" "esperado 2.75, obtido $(printf '%s' "$_o" | jq -r .total_cost_usd)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.total_tokens')" = "390" ] \
+    || { _fail "total tokens" "esperado 390"; return 1; }
+  return 0
+}
+
+scenario_delta_sem_label_em_nenhum_scrape_by_skill_null() {
+  _sd="$TMPDIR_TEST/sk-none"; mkdir -p "$_sd"
+  _fs="$TMPDIR_TEST/skn-s.txt"; _fe="$TMPDIR_TEST/skn-e.txt"
+  _fixture "$_fs" "sess-n" 1.0 0.5 100 20
+  _fixture "$_fe" "sess-n" 3.0 2.0 400 60
+  _snap "$_sd" start "$_fs"
+  _snap "$_sd" end   "$_fe"
+  capture sh "$SCRIPT" delta --state-dir "$_sd"
+  _o=$_CAPTURED_STDOUT
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill')" = "null" ] \
+    || { _fail "by_skill" "sem label deve ser null, obtido $(printf '%s' "$_o" | jq -c .by_skill)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.without_skill')" = "null" ] \
+    || { _fail "without_skill" "sem label deve ser null, nunca 0"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.by_source.main.cost_usd')" = "2" ] \
+    || { _fail "total" "o delta principal deve continuar medido"; return 1; }
+  return 0
+}
+
+# Upgrade no meio da execucao: start gravado antes da issue #297 (5
+# colunas, sem skill), end no formato novo. O total segue medido; o
+# recorte por skill nao, porque a base do start nao separa skill.
+scenario_delta_start_sem_coluna_skill_mede_total_e_by_skill_null() {
+  _sd="$TMPDIR_TEST/sk-mixed"; mkdir -p "$_sd"
+  printf '# session_id\tsess-m\nsess-m\tmain\tclaude-opus-5\tcost\t1.0\n' > "$_sd/otel-start.tsv"
+  _fe="$TMPDIR_TEST/skm-e.txt"
+  {
+    _cost_line sess-m main "claude-opus-5" 1.5
+    _cost_line sess-m main "claude-opus-5" 2.0 ',skill_name="plan"'
+  } > "$_fe"
+  _snap "$_sd" end "$_fe"
+  capture sh "$SCRIPT" delta --state-dir "$_sd"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "$_CAPTURED_EXIT"; return 1; }
+  _o=$_CAPTURED_STDOUT
+  [ "$(printf '%s' "$_o" | jq -r '.total_cost_usd')" = "2.5" ] \
+    || { _fail "total" "esperado 2.5 ((1.5+2.0)-1.0), obtido '$_o'"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill')" = "null" ] \
+    || { _fail "by_skill" "start sem coluna skill deve dar null"; return 1; }
+  return 0
+}
+
+scenario_delta_by_skill_so_da_sessao_que_cresceu() {
+  _sd="$TMPDIR_TEST/sk-sess"; mkdir -p "$_sd"
+  _fs="$TMPDIR_TEST/sks-s.txt"; _fe="$TMPDIR_TEST/sks-e.txt"
+  {
+    _cost_line sess-old main "claude-opus-5" 50 ',skill_name="plan"'
+    _cost_line sess-cur main "claude-opus-5" 1.0
+  } > "$_fs"
+  {
+    _cost_line sess-old main "claude-opus-5" 50 ',skill_name="plan"'
+    _cost_line sess-cur main "claude-opus-5" 1.0
+    _cost_line sess-cur main "claude-opus-5" 0.75 ',skill_name="specify"'
+  } > "$_fe"
+  _snap "$_sd" start "$_fs"
+  _snap "$_sd" end   "$_fe"
+  capture sh "$SCRIPT" delta --state-dir "$_sd"
+  _o=$_CAPTURED_STDOUT
+  [ "$(printf '%s' "$_o" | jq -r '.by_skill | keys | join(",")')" = "specify" ] \
+    || { _fail "sessao" "so a skill da sessao que cresceu; obtido $(printf '%s' "$_o" | jq -c .by_skill)"; return 1; }
+  [ "$(printf '%s' "$_o" | jq -r '.without_skill.cost_usd')" = "0" ] \
+    || { _fail "sem skill" "medido e zero nesta onda"; return 1; }
   return 0
 }
 

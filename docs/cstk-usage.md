@@ -148,6 +148,27 @@ The gain would be per-request and per-subagent attribution (`agent_id` /
 Worth revisiting if a concrete need appears that the per-wave metrics cannot
 answer.
 
+### `OTEL_LOG_TOOL_NAMES` vs `OTEL_LOG_TOOL_DETAILS` (issue #297)
+
+Claude Code 2.1.352 added `OTEL_LOG_TOOL_NAMES`, which logs MCP, skill and
+plugin names, without tool inputs, in the OpenTelemetry tool,
+`skill_activated` and `plugin_loaded` events. `OTEL_LOG_TOOL_DETAILS=1`
+records tool inputs as well (Bash commands, file paths, parameters).
+
+The cstk sets neither. Those are log events, which reach only a logs exporter
+(`OTEL_LOGS_EXPORTER`): the same live-receiver cost as the trace spans above.
+The per-wave cost per skill reads the `skill_name` label of the metric
+counters the cstk already scrapes, which carries the skill's name without any
+extra variable (README, "Real per-wave cost").
+
+### Cost comparisons across Claude Code 2.1.349 (issue #295)
+
+From 2.1.349 the OpenTelemetry metrics also count background requests and
+replies cut off at a Claude apps gateway. Loose-usage and per-wave totals
+measured before and after that version are not directly comparable. The same
+version split `cost_usd` on `api_request` events into one event per try; the
+cstk reads metrics, not those events, so that change does not affect it.
+
 ## Plan usage gauge (`cstk statusline` + `cstk plan-usage`)
 
 Since v7.2.0 the same `knowledge.db` also stores the **plan usage gauge** you

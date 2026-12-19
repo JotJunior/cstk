@@ -14,6 +14,8 @@
 #   Scenario 1: onda normal (Markdown + JSON), repetido sob backend SQLite (S)
 #   Scenario 2: threshold_proxy_atingido (sem ATENCAO) vs bloqueio_humano (ATENCAO)
 #   Scenario 3: nao medido (otel_usage ausente) vs zero medido (0 tokens/custo)
+#   Scenario 3b (issue #297): consumo por skill medido, nao medido (otel_usage
+#     sem by_skill, gravado antes da issue) e nome de skill invalido omitido
 #   Scenario 4: tool_calls=0 com/sem contador ativo (tick-mode manual/hook)
 #   Scenario 5: nenhum texto livre de decisoes/bloqueios vaza; next_instruction
 #     saneada (ESC removido, segredo sintetico filtrado)
@@ -341,6 +343,74 @@ JSON
   capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST" --json
   printf '%s' "$_CAPTURED_STDOUT" | jq -e '.cost.total_tokens == 0 and .cost.measured == true' >/dev/null \
     || { _fail "json" "cost deveria ser 0/true: $_CAPTURED_STDOUT"; return 1; }
+}
+
+# ==== Scenario 3b: consumo por skill (issue #297) ====
+
+scenario_3b_consumo_por_skill_medido() {
+  _wsm_have_jq || { _error "jq ausente"; return 2; }
+  mktemp_test || return 2
+  cat > "$TMPDIR_TEST/state.json" <<'JSON'
+{
+  "current_stage": "plan",
+  "next_instruction": null,
+  "execution": {"status": "em_andamento", "target_project_path": "/tmp/proj-wsm"},
+  "waves": [{"id": "onda-001", "termination_reason": "etapa_concluida_avancando", "executed_stages": ["plan"], "tool_calls": 4, "wallclock_seconds": 60,
+    "otel_usage": {"total_tokens": 1500, "total_cost_usd": 2.75,
+      "by_skill": {"plan": {"cost_usd": 0.25, "total_tokens": 300}, "owasp-security": {"cost_usd": 2.0, "total_tokens": 1000}},
+      "without_skill": {"cost_usd": 0.5, "total_tokens": 200}}}],
+  "decisions": [], "human_blocks": [], "tasks": []
+}
+JSON
+  capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  # Ordem por custo decrescente; "sem skill" sempre por ultimo.
+  assert_stdout_contains "Consumo por skill: owasp-security (1000 tokens, US\$ 2); plan (300 tokens, US\$ 0.25); sem skill (200 tokens, US\$ 0.5)" || return 1
+  [ "$(printf '%s\n' "$_CAPTURED_STDOUT" | wc -l | tr -d ' ')" -le 14 ] \
+    || { _fail "linhas" "resumo passou de 14 linhas"; return 1; }
+
+  capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST" --json
+  printf '%s' "$_CAPTURED_STDOUT" | jq -e '.cost.skill_measured == true
+      and (.cost.by_skill | map(.skill)) == ["owasp-security","plan"]
+      and .cost.without_skill.total_tokens == 200' >/dev/null \
+    || { _fail "json" "by_skill/without_skill errados: $_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_3b_otel_sem_by_skill_nao_medido() {
+  _wsm_have_jq || { _error "jq ausente"; return 2; }
+  mktemp_test || return 2
+  _wsm_write_fixture_scenario1
+  capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  # Consumo total medido, recorte por skill nao: nunca "0" nem "sem skill".
+  assert_stdout_contains "Consumo por skill: nao medido" || return 1
+  assert_stdout_not_contains "sem skill" || return 1
+  capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST" --json
+  printf '%s' "$_CAPTURED_STDOUT" | jq -e '.cost.measured == true and .cost.skill_measured == false
+      and .cost.by_skill == null and .cost.without_skill == null' >/dev/null \
+    || { _fail "json" "esperado skill_measured false e nulls: $_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_3b_nome_de_skill_invalido_omitido() {
+  _wsm_have_jq || { _error "jq ausente"; return 2; }
+  mktemp_test || return 2
+  cat > "$TMPDIR_TEST/state.json" <<'JSON'
+{
+  "current_stage": "plan",
+  "next_instruction": null,
+  "execution": {"status": "em_andamento", "target_project_path": "/tmp/proj-wsm"},
+  "waves": [{"id": "onda-001", "termination_reason": "etapa_concluida_avancando", "executed_stages": ["plan"], "tool_calls": 4, "wallclock_seconds": 60,
+    "otel_usage": {"total_tokens": 30, "total_cost_usd": 0.3,
+      "by_skill": {"cstk:plan": {"cost_usd": 0.2, "total_tokens": 20}, "x`; rm -rf ~ #": {"cost_usd": 0.1, "total_tokens": 10}},
+      "without_skill": {"cost_usd": 0, "total_tokens": 0}}}],
+  "decisions": [], "human_blocks": [], "tasks": []
+}
+JSON
+  capture sh "$SCRIPT" emit --state-dir "$TMPDIR_TEST"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "cstk:plan (20 tokens" || return 1
+  assert_stdout_contains "(valor invalido omitido) (10 tokens" || return 1
+  assert_stdout_not_contains "rm -rf" || return 1
 }
 
 # ==== Scenario 4: tool_calls=0 com/sem contador ativo ====

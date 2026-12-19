@@ -153,6 +153,28 @@ O ganho seria atribuição por requisição e por subagente (`agent_id` /
 `parent_agent_id`, ausentes na amostra de sessão única). Vale reavaliar se
 surgir uma necessidade concreta que as métricas por onda não respondam.
 
+### `OTEL_LOG_TOOL_NAMES` vs `OTEL_LOG_TOOL_DETAILS` (issue #297)
+
+O Claude Code 2.1.352 adicionou `OTEL_LOG_TOOL_NAMES`, que registra nomes de
+MCP, skill e plugin, sem os inputs das tools, nos eventos OpenTelemetry de
+tool, `skill_activated` e `plugin_loaded`. `OTEL_LOG_TOOL_DETAILS=1` registra
+também os inputs (comandos Bash, caminhos de arquivo, parâmetros).
+
+O cstk não liga nenhuma das duas. São eventos de log, que só chegam a um
+exporter de logs (`OTEL_LOGS_EXPORTER`): o mesmo custo de receptor vivo dos
+spans de trace acima. O custo por skill de cada onda lê o label `skill_name`
+dos contadores de métrica que o cstk já coleta, e esse label traz o nome da
+skill sem variável extra (README, "Custo real por onda").
+
+### Comparação de custo através do Claude Code 2.1.349 (issue #295)
+
+A partir da 2.1.349 as métricas OpenTelemetry também contam requisições em
+background e respostas cortadas num gateway dos apps Claude. Totais de
+consumo avulso e por onda medidos antes e depois dessa versão não são
+diretamente comparáveis. A mesma versão separou o `cost_usd` dos eventos
+`api_request` em um evento por tentativa; o cstk lê métricas, não esses
+eventos, então essa mudança não o afeta.
+
 ## Gauge de uso do plano (`cstk statusline` + `cstk plan-usage`)
 
 Desde a v7.2.0 o mesmo `knowledge.db` também guarda o **gauge de uso do

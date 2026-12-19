@@ -583,6 +583,20 @@ Measured on a delegated task: `main` $0.156, `subagent` $0.141,
 `auxiliary` $0.001 — the subagent was ~47% of the spend, exactly the slice
 the panel used to show as `—`.
 
+**Per-skill breakdown (issue #297).** The same counters carry a `skill_name`
+label on the requests made while a skill runs (observed on Claude Code
+2.1.349 with the skill's real name; since 2.1.348 the skills of third-party
+plugins are named too, unless `OTEL_LOG_TOOL_DETAILS=0`). `otel_usage` gains
+`by_skill` (cost and tokens per skill) and `without_skill` (everything
+outside a skill), and the wave summary prints them on its `Consumo por skill`
+line. Both are `null`, shown as `nao medido` and never `0`, when neither
+snapshot saw the label or one snapshot predates the column; the wave total is
+not affected.
+
+**Comparing cost across Claude Code 2.1.349.** From that version the metrics
+also count background requests and replies cut off at a Claude apps gateway,
+so totals measured before and after it are not directly comparable.
+
 The exporter binds `127.0.0.1:9464`; nothing leaves the machine. Identity
 labels (`user_email`, `user_id`, `user_account_*`, `organization_id`) are
 stripped at snapshot time and never reach disk. Override the endpoint with

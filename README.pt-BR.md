@@ -576,6 +576,21 @@ Medido numa task delegada: `main` $0,156, `subagent` $0,141, `auxiliary`
 $0,001 — o subagente era ~47% do gasto, exatamente a fatia que o painel
 mostrava como `—`.
 
+**Recorte por skill (issue #297).** Os mesmos contadores trazem o label
+`skill_name` nas requisições feitas durante uma skill (observado no Claude
+Code 2.1.349 com o nome real da skill; desde a 2.1.348 as skills de plugins
+de terceiros também vêm com o nome, salvo com `OTEL_LOG_TOOL_DETAILS=0`). O
+`otel_usage` ganha `by_skill` (custo e tokens por skill) e `without_skill`
+(tudo o que rodou fora de uma skill), e o resumo de onda mostra os dois na
+linha `Consumo por skill`. Os dois ficam `null`, exibidos como `nao medido` e
+nunca como `0`, quando nenhum dos snapshots viu o label ou quando um deles é
+anterior à coluna; o total da onda não muda.
+
+**Comparação de custo através do Claude Code 2.1.349.** A partir dessa versão
+as métricas também contam requisições em background e respostas cortadas num
+gateway dos apps Claude, então totais medidos antes e depois dela não são
+diretamente comparáveis.
+
 O exporter escuta em `127.0.0.1:9464`; nada sai da máquina. Labels de
 identidade (`user_email`, `user_id`, `user_account_*`, `organization_id`)
 são descartados no snapshot e nunca tocam o disco. Use `CSTK_OTEL_ENDPOINT`
