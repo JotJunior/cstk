@@ -16,6 +16,11 @@
 #     checklist, a regra de relato, o par UNSAFE/SAFE, o "Watch for" de PHP, a
 #     API10 e o item do checklist de requisitos. O caso do gate com um plan.md
 #     de exemplo e eval fora do gate: tests/eval/eval_owasp-remote-content.sh
+#   - publicacao por tag ou release (issue #296, caso 1Password): a regra de
+#     relato com o caminho inteiro e o needs_validation de fato do host, a
+#     subsecao CICD-SEC-1/5 com o par UNSAFE/SAFE, os itens dos dois
+#     checklists. O caso do gate com workflow de exemplo e eval fora do gate:
+#     tests/eval/eval_owasp-tag-release.sh
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -121,6 +126,39 @@ scenario_conteudo_remoto_em_runtime() {
   grep -q 'Conteudo remoto carregado em runtime .* transporte (HTTPS) e tratamento de saida' \
     "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
     || { _fail "checklist/references/security.md sem o item de conteudo remoto" ""; return 1; }
+}
+
+scenario_publicacao_por_tag_e_segredos() {
+  _j=$(_section | tr '\n' ' ')
+  for _r in 'A tag or release is not proof of review' \
+            'no tag ruleset *limiting release tags to the release automation' \
+            'write secrets stored at repository *level' \
+            'the finding is `needs_validation` with the missing fact written *down' \
+            'CICD-SEC-1 / CICD-SEC-5'; do
+    printf '%s\n' "$_j" | grep -q -- "$_r" \
+      || { _fail "regra de publicacao por tag sem: $_r" ""; return 1; }
+  done
+  _api="$REPO_ROOT/plugins/cstk/skills/owasp-security/references/api-cicd.md"
+  _a=$(sed -n '/^### CICD-SEC-1 \/ CICD-SEC-5/,/^### CICD-SEC-6/p' "$_api")
+  [ -n "$_a" ] || { _fail "api-cicd.md sem a subsecao CICD-SEC-1 / CICD-SEC-5" ""; return 1; }
+  for _r in '# UNSAFE — any tag deploys, with a repository-level write secret' \
+            '# SAFE — the job waits for a protected environment; the secret lives there' \
+            'environment: production' 'tag ruleset' 'organization level' \
+            'release/2026.11.19.dump-git' 'security-incident-technical-analysis-nov-2026' \
+            '`needs_validation`'; do
+    printf '%s\n' "$_a" | grep -qF -- "$_r" \
+      || { _fail "api-cicd.md CICD-SEC-1/5 sem: $_r" ""; return 1; }
+  done
+  _c=$(sed -n '/^### CI\/CD pipelines$/,/^## Sources$/p' "$_api")
+  for _r in 'triggered by a tag or release run in a protected environment with required reviewers' \
+            'Release tags protected by a ruleset' \
+            'scoped to an environment, not to the repository'; do
+    printf '%s\n' "$_c" | grep -qF -- "$_r" \
+      || { _fail "checklist CI/CD sem: $_r" ""; return 1; }
+  done
+  grep -q 'Publicacao e deploy por tag ou release tem aprovacao .* escopo dos segredos de escrita' \
+    "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
+    || { _fail "checklist/references/security.md sem o item de publicacao por tag" ""; return 1; }
 }
 
 run_all_scenarios

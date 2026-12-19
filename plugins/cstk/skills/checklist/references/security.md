@@ -40,6 +40,7 @@ Items exemplo para checklist de qualidade de requisitos de seguranca.
 - Secrets nao ficam em codigo/config versionado (vault, env vars)? [Completude]
 - Rotacao de secrets tem processo definido? [Gap]
 - Chaves de API e tokens tem escopo minimo (least privilege)? [Clareza]
+- Publicacao e deploy por tag ou release tem aprovacao (environment protegido, regra de tags) e escopo dos segredos de escrita especificados? [Completude]
 
 ## Threat Modeling
 

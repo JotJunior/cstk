@@ -212,6 +212,84 @@ Mitigations:
 - Use two-stage builds: untrusted PR runs without secrets; deploy stage only after merge to trusted branch.
 - Branch protection on the workflow files themselves.
 
+### CICD-SEC-1 / CICD-SEC-5 — Publishing from tags and releases
+
+A pull request is where review happens. A workflow triggered by `push: tags`
+or `release` skips it: whoever can create the tag chooses the commit that
+ships. Branch protection on `main` does not cover tags, and repository
+secrets reach workflows on any branch.
+
+```yaml
+# UNSAFE — any tag deploys, with a repository-level write secret
+on:
+  push:
+    tags: ['v*']
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}   # repository secret: workflows on every branch can read it
+
+# SAFE — the job waits for a protected environment; the secret lives there
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production   # host: required reviewers + deployment rule for v* tags only
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}   # environment secret: only jobs that pass the gate get it
+```
+
+What makes the SAFE version safe is mostly on the host, not in the YAML:
+
+- **The tag does not prove review.** Without a tag ruleset, anyone with write
+  access creates a release tag on an unreviewed commit. Restrict creation,
+  update and deletion of release tags (`v*`, `release/*`) to the release
+  automation, and set the rule at organization level so a new repository does
+  not start without it.
+- **Write secrets belong to an environment, not the repository.** Publish
+  tokens, GitHub App private keys and registry or cloud credentials stored as
+  repository secrets reach every workflow on every branch. Keep them in an
+  environment with required reviewers, or issue them per job (OIDC, short-lived
+  tokens) only for reviewed code.
+- **A workflow rewritten on an unprotected branch runs with the repository
+  secrets.** Someone with write access overwrites an existing workflow on a
+  branch outside protection and triggers it from that branch (a push,
+  `workflow_dispatch` or a pull request opened from a branch of the same
+  repository, not a fork). Printing the secrets in an encoded form defeats log
+  masking.
+- **A leaked long-lived key outlives the token that exposed it.** Rotate every
+  secret a compromised workflow could read, not only the credential that
+  started the intrusion.
+
+When the ruleset and the environment rules are not visible in the material
+under review, report the path as `needs_validation` and write the missing fact
+(see "Dependencies, CI and release" in `SKILL.md`).
+
+Real case: 1Password, November 2026
+([technical analysis](https://1password.com/blog/security-incident-technical-analysis-nov-2026)).
+With a developer's stolen GitHub CLI OAuth token, the attacker tagged their
+own unreviewed commit as `release/2026.11.19.dump-git`; the deploy workflow
+assumed release tags pointed only to merged, approved code. Within 21 minutes
+the attacker pushed five times, with three successful deployments to
+production. Tag protection had been set repository by repository, repository
+secrets were available to workflows on any branch, and rewritten workflows on
+unprotected branches printed secrets encoded to get past masking. Three
+GitHub App private keys with write access to code and releases leaked and
+were used to come back after the OAuth token was revoked. The remediation
+moved long-lived release tokens from repository-wide secrets into protected
+environments.
+
 ### CICD-SEC-6 — Credential Hygiene (modern practice)
 
 Static long-lived secrets are the legacy pattern. 2026 best practices:
@@ -263,6 +341,9 @@ cosign verify ghcr.io/acme/api:1.2.3 \
 
 ### CI/CD pipelines
 - [ ] Workflow files protected by branch rules + CODEOWNERS
+- [ ] Publish and deploy workflows triggered by a tag or release run in a protected environment with required reviewers
+- [ ] Release tags protected by a ruleset (organization level where possible): only the release automation creates, moves or deletes them
+- [ ] Write secrets (publish tokens, GitHub App private keys, registry and cloud credentials) scoped to an environment, not to the repository
 - [ ] PR-trigger pipelines do not have access to production secrets
 - [ ] OIDC federation in use; no long-lived cloud keys in secrets store
 - [ ] Lock files committed; integrity hashes verified
@@ -282,3 +363,4 @@ cosign verify ghcr.io/acme/api:1.2.3 \
 - [SLSA framework](https://slsa.dev/)
 - [Sigstore / cosign](https://www.sigstore.dev/)
 - [External Secrets Operator](https://external-secrets.io/)
+- [1Password: security incident technical analysis, November 2026](https://1password.com/blog/security-incident-technical-analysis-nov-2026)
