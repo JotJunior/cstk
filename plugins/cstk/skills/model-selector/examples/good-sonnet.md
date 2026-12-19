@@ -55,7 +55,7 @@ haiku
 ## Reproducao
 
 ```sh
-sh plugins/cstk/skills/model-selector/scripts/classify.sh "explique o codigo e documente as funcoes resumindo o comportamento"
+sh <skill-dir>/scripts/classify.sh "explique o codigo e documente as funcoes resumindo o comportamento"
 ```
 
 Exit code `0`. Stderr vazio.

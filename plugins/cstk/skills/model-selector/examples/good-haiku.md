@@ -55,7 +55,7 @@ sonnet
 ## Reproducao
 
 ```sh
-sh plugins/cstk/skills/model-selector/scripts/classify.sh "rode o grep e formate a saida"
+sh <skill-dir>/scripts/classify.sh "rode o grep e formate a saida"
 ```
 
 Exit code `0`. Stderr vazio.
