@@ -27,6 +27,9 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 - Antes de uma release que toque qualquer um dos dois.
 - Depois de mudar o texto da skill `owasp-security` sobre conteúdo remoto em
   runtime ou sobre vereditos (`eval_owasp-remote-content.sh`).
+- Depois de mudar o texto da skill `owasp-security` sobre publicação por tag
+  ou release, rulesets, environments ou escopo de segredos
+  (`eval_owasp-tag-release.sh`).
 
 ## Evals disponíveis
 
@@ -36,6 +39,7 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 | `eval_roadmap-wave-frontier.sh` | `/roadmap-wave` headless: (A) sem `--yes` obedece o fail-safe FR-014 (nada lançado, fim silencioso); (B) com `--yes` e fronteira vazia roda o frontier de verdade e reporta o vazio sem lançar | Camada C do plano de e2e da leva paralela (complementa `tests/test_e2e_roadmap_wave.sh`) |
 | `eval_precedent-calibration.sh` | `cstk recall --precedents` sobre a base REAL (`~/.claude/cstk/knowledge.db`, somente leitura): (A) reapresenta a pergunta dos pares medidos na calibracao (108/112, 242/251 — `blocks.id`, sobrescreva com `EVAL_PAIRS`) e reporta se o par foi recuperado ou colapsado por dedup; (B) imprime o histograma de Jaccard dos vizinhos de uma amostra (`EVAL_SAMPLE`, default 60) para comparar com a research Decision 2. Pula (exit 2) sem `sqlite3` ou sem `knowledge.db` | clarify-precedent-source, quickstart Cenario 8 |
 | `eval_owasp-remote-content.sh` | Skill `owasp-security` como gate de segurança da etapa plan, lida da árvore do repo: (A) um `plan.md` que busca avisos do fornecedor por `http://` e põe a mensagem em `innerHTML` gera achado `confirmed` sobre o feed; (B) o mesmo plano com HTTPS, validação de esquema e `textContent` não gera achado `confirmed` sobre o feed. Dois `claude -p` só com Read/Glob/Grep | issue #286 (caso ExtendThemes) |
+| `eval_owasp-tag-release.sh` | Skill `owasp-security` como gate de segurança de release, lida da árvore do repo, sobre `.github/workflows/deploy.yml` e um documento com a configuração do host: (A) deploy em `push: tags` sem `environment:`, com segredo de escrita do repositório e sem ruleset de tags, gera achado `confirmed`; (B) o mesmo deploy com environment protegido (revisores obrigatórios), segredo do environment e ruleset de tags da organização não gera achado `confirmed` sobre isso. Dois `claude -p` só com Read/Glob/Grep | issue #296 (caso 1Password) |
 
 ## `claude -p` com exit diferente de 0
 

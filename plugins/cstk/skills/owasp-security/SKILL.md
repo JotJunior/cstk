@@ -193,6 +193,21 @@ easy to skip, so spell it out:
   workflow, whose code runs, which secrets and tokens exist, and what it may
   publish or change. Excess permission alone is a hardening note; a finding
   needs a privileged action that lower-trust input can reach.
+- **A tag or release is not proof of review.** A workflow that publishes or
+  deploys on `push: tags` or `release` runs code that never went through a
+  pull request, unless something on the host ties the tag to reviewed code.
+  Write the finding with the whole path: **who** can create the tag or push
+  the branch (everyone with write access, or a stolen token or GitHub App
+  key), **which input** (a tag on an unreviewed commit, or a workflow file
+  rewritten on an unprotected branch), **which control fails** (no tag ruleset
+  limiting release tags to the release automation, no protected
+  `environment:` with required reviewers, write secrets stored at repository
+  level where a workflow on any branch reads them) and **what result** (deploy
+  or publish without review, or a secret printed encoded so log masking misses
+  it). Tag rulesets and environment rules live on the host: when they are not
+  visible, the finding is `needs_validation` with the missing fact written
+  down. Real case: 1Password, November 2026 (`references/api-cicd.md`,
+  CICD-SEC-1 / CICD-SEC-5).
 - **A checksum fetched from the same location as the artifact is not
   independent integrity.** It catches a corrupted download, not a tampered
   release. Name the trusted root and what happens when verification fails.

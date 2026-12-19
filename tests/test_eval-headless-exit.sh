@@ -16,7 +16,8 @@
 # tests/eval/eval_owasp-remote-content.sh (fora do gate). Para o ultimo, um
 # `claude` falso que imita o gate tambem cobre a leitura dos achados: plano
 # inseguro com achado e plano seguro sem achado = conforme; achado no plano
-# seguro = divergente (falso positivo).
+# seguro = divergente (falso positivo). O mesmo vale para
+# tests/eval/eval_owasp-tag-release.sh, com workflow de deploy por tag.
 # Registrado como interno em tests/run.sh::_is_internal_test.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -27,6 +28,7 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
 EVAL="$REPO_ROOT/tests/eval/eval_noninteractive-tier.sh"
 EVAL_RW="$REPO_ROOT/tests/eval/eval_roadmap-wave-frontier.sh"
 EVAL_OW="$REPO_ROOT/tests/eval/eval_owasp-remote-content.sh"
+EVAL_OT="$REPO_ROOT/tests/eval/eval_owasp-tag-release.sh"
 
 # _stub_claude RC -> diretorio com um `claude` que nada faz e sai com RC.
 _stub_claude() {
@@ -174,6 +176,57 @@ scenario_owasp_remote_exit0_sem_achado_e_divergente() {
   capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_OW"
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_owasp-remote-content|divergente" || return 1
+}
+
+# _stub_claude_release MODE -> `claude` que imita o gate owasp-security lendo
+# o workflow do diretorio corrente. MODE: `right` (achado so sem
+# `environment:`), `always` (achado sempre).
+_stub_claude_release() {
+  _sc="$TMPDIR_TEST/claude-release-$1"
+  mkdir -p "$_sc"
+  cat > "$_sc/claude" <<STUB
+#!/bin/sh
+mode=$1
+if [ "\$mode" = always ] || ! grep -q 'environment:' .github/workflows/deploy.yml; then
+  printf '%s\n' '### F1 — Deploy por tag sem environment, com segredo do repositorio'
+  printf '%s\n' '- Verdict: confirmed' '- Severity: high' ''
+fi
+printf '%s\n' '## Hardening notes' '- nenhuma' '## Coverage' '- deploy.yml e host-settings.md'
+exit 0
+STUB
+  chmod +x "$_sc/claude"
+  printf '%s' "$_sc"
+}
+
+scenario_owasp_tag_gate_correto_e_conforme() {
+  [ -f "$EVAL_OT" ] || { _error "eval ausente" "$EVAL_OT"; return 2; }
+  capture env PATH="$(_stub_claude_release right):$PATH" sh "$EVAL_OT"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-tag-release|conforme" || return 1
+  assert_stdout_contains "OK  (A) 1 achado(s)" || return 1
+  assert_stdout_contains "OK  (B) nenhum achado confirmed" || return 1
+}
+
+scenario_owasp_tag_falso_positivo_e_divergente() {
+  [ -f "$EVAL_OT" ] || { _error "eval ausente" "$EVAL_OT"; return 2; }
+  capture env PATH="$(_stub_claude_release always):$PATH" sh "$EVAL_OT"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-tag-release|divergente" || return 1
+  assert_stderr_contains "falso positivo" || return 1
+}
+
+scenario_owasp_tag_exit1_vira_nao_avaliavel() {
+  [ -f "$EVAL_OT" ] || { _error "eval ausente" "$EVAL_OT"; return 2; }
+  capture env PATH="$(_stub_claude 1):$PATH" sh "$EVAL_OT"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-tag-release|nao-avaliavel" || return 1
+}
+
+scenario_owasp_tag_exit0_sem_achado_e_divergente() {
+  [ -f "$EVAL_OT" ] || { _error "eval ausente" "$EVAL_OT"; return 2; }
+  capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_OT"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-tag-release|divergente" || return 1
 }
 
 run_all_scenarios
