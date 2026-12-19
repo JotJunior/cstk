@@ -29,6 +29,9 @@ Chaves do modo `--json` (sintaxe em ingles — regra global). Fonte de cada camp
 | `cost.total_tokens` | int \| null | | `.waves[alvo].otel_usage.total_tokens` |
 | `cost.total_cost_usd` | number \| null | | `.waves[alvo].otel_usage.total_cost_usd` |
 | `cost.measured` | bool | `false` se `otel_usage` ausente/null | |
+| `cost.by_skill` | array \| null | `null` se `skill_measured` falso | `.waves[alvo].otel_usage.by_skill` como `[{skill, total_tokens, total_cost_usd}]`, custo decrescente; nome fora de `^[A-Za-z0-9._:-]{1,64}$` vira `(valor invalido omitido)` (issue #297) |
+| `cost.without_skill` | object \| null | `null` se `skill_measured` falso | `.waves[alvo].otel_usage.without_skill` como `{total_tokens, total_cost_usd}` |
+| `cost.skill_measured` | bool | `false` se `cost.measured` falso ou `otel_usage` sem `by_skill`/`without_skill` | |
 | `tasks.applicable` | bool | | `execute-task ∈ executed_stages` OU ha task com `wave_id == alvo` |
 | `tasks.passed` | int \| null | `null` se nao aplicavel | `count(.tasks[] where wave_id==alvo and outcome=="pass")` |
 | `tasks.failed` | int \| null | idem | `outcome=="fail"` |

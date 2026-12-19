@@ -57,9 +57,22 @@
 # ------------------------
 # Os labels do exporter carregam PII: `user_email`, `user_id`,
 # `user_account_uuid`, `user_account_id`, `organization_id`. Este script
-# descarta TODOS eles no snapshot — so `session_id`, `model`, `query_source`
-# e `type` sobrevivem. PII nunca toca o sidecar, o state.json nem a
-# knowledge.db.
+# descarta TODOS eles no snapshot — so `session_id`, `model`, `query_source`,
+# `type` e `skill_name` sobrevivem. PII nunca toca o sidecar, o state.json
+# nem a knowledge.db.
+#
+# CUSTO POR SKILL (issue #297)
+# ----------------------------
+# Os contadores trazem `skill_name` nas requisicoes feitas durante uma
+# skill (observado na 2.1.349: `skill_name="release-wave"`, nome real, so
+# nas linhas `query_source="main"` do turno da skill; turnos seguintes caem
+# de volta na linha sem o label). Desde a 2.1.348 skills de plugins de
+# terceiros tambem vem com o nome, salvo com `OTEL_LOG_TOOL_DETAILS=0`.
+# O snapshot guarda o label como 5a coluna e o delta ganha `by_skill` e
+# `without_skill`. Os dois sao `null` ("nao medido") quando algum snapshot
+# e do formato sem a coluna ou quando NENHUM dos dois scrapes trouxe o
+# label: sem ele nao da para separar "nenhuma skill rodou" de "esta versao
+# nao manda o label". O total da onda nao depende disso e continua igual.
 #
 # Subcomandos:
 #   otel-usage.sh available [--endpoint URL]
@@ -68,8 +81,10 @@
 #
 #   otel-usage.sh snapshot --state-dir DIR --phase start|end [--endpoint URL]
 #       — Scrape + filtro + strip de PII -> <state-dir>/otel-<phase>.tsv
-#         (TSV: session_id \t query_source \t model \t type \t value;
-#         `type` = "cost" na linha de custo). Best-effort: endpoint fora
+#         (TSV: session_id \t query_source \t model \t type \t skill \t
+#         value; `type` = "cost" na linha de custo; `skill` = "-" sem o
+#         label `skill_name`; header `# skill_label 1|0` diz se o scrape
+#         trouxe o label em alguma linha). Best-effort: endpoint fora
 #         do ar -> exit 0 sem escrever, a onda segue normal.
 #
 #   otel-usage.sh delta --state-dir DIR [--reason-file PATH]
@@ -190,7 +205,8 @@ _ou_scrape() {
 }
 
 # _ou_parse INFILE -> TSV em stdout:
-#   session_id \t query_source \t model \t type \t value
+#   session_id \t query_source \t model \t type \t skill \t value
+# (`skill` = valor de `skill_name`, ou "-" quando a linha nao tem o label)
 #
 # Formato de entrada (verificado empiricamente contra Claude Code 2.1.220):
 #   claude_code_cost_usage_total{...,model="X",query_source="Y",...} 0.000637
@@ -200,7 +216,7 @@ _ou_scrape() {
 # sessoes (ver bloco MULTIPLAS SESSOES no topo) — o delta precisa separar
 # o crescimento da sessao corrente do acumulado congelado das demais.
 #
-# O strip de PII acontece por CONSTRUCAO: extraimos apenas os 4 labels da
+# O strip de PII acontece por CONSTRUCAO: extraimos apenas os 5 labels da
 # allowlist e descartamos a linha original. Nao ha caminho em que um label
 # nao-listado chegue a saida.
 _ou_parse() {
@@ -221,12 +237,12 @@ _ou_parse() {
     }
     /^claude_code_cost_usage_total\{/ {
       v = $NF
-      print label($0,"session_id") "\t" label($0,"query_source") "\t" label($0,"model") "\tcost\t" v
+      print label($0,"session_id") "\t" label($0,"query_source") "\t" label($0,"model") "\tcost\t" label($0,"skill_name") "\t" v
       next
     }
     /^claude_code_token_usage_total\{/ {
       v = $NF
-      print label($0,"session_id") "\t" label($0,"query_source") "\t" label($0,"model") "\t" label($0,"type") "\t" v
+      print label($0,"session_id") "\t" label($0,"query_source") "\t" label($0,"model") "\t" label($0,"type") "\t" label($0,"skill_name") "\t" v
       next
     }
   ' "$1"
@@ -301,6 +317,11 @@ _ou_cmd_snapshot() {
   _ou_out="$_ou_sdir/otel-$_ou_phase.tsv"
   {
     printf '# session_id\t%s\n' "$(_ou_session_id "$_ou_tmp")"
+    if grep -q '^claude_code_\(cost\|token\)_usage_total{.*[{,]skill_name="' "$_ou_tmp" 2>/dev/null; then
+      printf '# skill_label\t1\n'
+    else
+      printf '# skill_label\t0\n'
+    fi
     _ou_parse "$_ou_tmp"
   } > "$_ou_out.tmp" || { rm -f -- "$_ou_tmp" "$_ou_out.tmp"; _ou_die "snapshot: falha ao escrever $_ou_out"; }
   mv -- "$_ou_out.tmp" "$_ou_out" || { rm -f -- "$_ou_tmp"; _ou_die "snapshot: falha ao mover $_ou_out"; }
@@ -350,21 +371,29 @@ _ou_cmd_delta() {
   # O resultado so vale se EXATAMENTE UMA sessao cresceu. Saidas do awk:
   #   exit 0 — rows da sessao vencedora (vazio: nada cresceu -> null)
   #   exit 3 — snapshot em formato antigo (4 colunas, sem session_id)
+  # Linhas de 5 colunas (sem `skill`, formato anterior a issue #297) entram
+  # no total normalmente; so desligam o recorte por skill (`# skill_ok 0`).
+  # O recorte por skill usa a chave + skill e sai em linhas `#skill`,
+  # que o total ignora por comecarem com `#`.
   #   exit 4 — sessao do start ausente no end (processo do exporter trocou)
   #   exit 5 — mais de uma sessao cresceu (linha "# ambiguous" lista quais)
   _ou_rows=$(mktemp) || _ou_die "mktemp falhou"
   _ou_rc=0
   awk -F'\t' '
     BEGIN { OFMT = "%.12g"; CONVFMT = "%.12g" }
+    FILENAME==ARGV[1] && /^# skill_label\t1$/ { label = 1; next }
+    FILENAME==ARGV[2] && /^# skill_label\t1$/ { label = 1; next }
     FILENAME==ARGV[1] && !/^#/ {
-      if (NF != 5) { legacy = 1; next }
-      s[$1 FS $2 FS $3 FS $4] += $5
+      if (NF != 5 && NF != 6) { legacy = 1; next }
+      s[$1 FS $2 FS $3 FS $4] += $NF
+      if (NF == 6) ss[$1 FS $2 FS $3 FS $4 FS $5] += $6; else noskill = 1
       seen_start[$1] = 1
       next
     }
     FILENAME==ARGV[2] && !/^#/ {
-      if (NF != 5) { legacy = 1; next }
-      e[$1 FS $2 FS $3 FS $4] += $5
+      if (NF != 5 && NF != 6) { legacy = 1; next }
+      e[$1 FS $2 FS $3 FS $4] += $NF
+      if (NF == 6) es[$1 FS $2 FS $3 FS $4 FS $5] += $6; else noskill = 1
       seen_end[$1] = 1
     }
     END {
@@ -388,6 +417,16 @@ _ou_cmd_delta() {
       for (k in delta) {
         split(k, p, FS)
         if (p[1] == cur) print p[2] FS p[3] FS p[4] FS delta[k]
+      }
+      skill_ok = (label && !noskill) ? 1 : 0
+      print "# skill_ok\t" skill_ok
+      if (skill_ok) {
+        for (k in es) {
+          split(k, p, FS)
+          if (p[1] != cur) continue
+          d = es[k] - ((k in ss) ? ss[k] : 0)
+          if (d > 0) print "#skill" FS p[5] FS p[4] FS d
+        }
       }
     }
   ' "$_ou_s" "$_ou_e" > "$_ou_rows" || _ou_rc=$?
@@ -417,8 +456,14 @@ _ou_cmd_delta() {
   fi
 
   _ou_sid=$(awk -F'\t' '/^# session_id/{print $2; exit}' "$_ou_rows")
+  _ou_skill_ok=$(awk -F'\t' '/^# skill_ok/{print $2; exit}' "$_ou_rows")
+  # Linhas `#skill \t <skill> \t <type> \t <delta>` -> array JSON.
+  _ou_skill_rows=$(awk -F'\t' 'BEGIN{OFS="\t"} $1=="#skill"{print $2,$3,$4}' "$_ou_rows" \
+    | jq -c -R -s '[ split("\n")[] | select(length > 0) | split("\t")
+                     | {skill: .[0], type: .[1], value: (.[2] | tonumber)} ]')
   grep -v '^#' "$_ou_rows" \
-  | jq -c -R -s --arg sid "$_ou_sid" '
+  | jq -c -R -s --arg sid "$_ou_sid" --arg skill_ok "${_ou_skill_ok:-0}" \
+       --argjson skill_rows "$_ou_skill_rows" '
       [ split("\n")[] | select(length > 0) | split("\t")
         | {source: .[0], model: .[1], type: .[2], value: (.[3] | tonumber)} ]
       as $rows
@@ -451,6 +496,29 @@ _ou_cmd_delta() {
               }
             })
           | from_entries
+        ),
+        # Recorte por skill (issue #297): null quando nao medido. "-" e o
+        # consumo sem skill ativa, que vai para `without_skill`.
+        by_skill: (
+          if $skill_ok != "1" then null else
+            [$skill_rows[] | select(.skill != "-") | .skill] | unique
+            | map(. as $k | {
+                key: $k,
+                value: {
+                  cost_usd:     ([$skill_rows[] | select(.skill==$k and .type=="cost") | .value] | add // 0),
+                  total_tokens: ([$skill_rows[] | select(.skill==$k and .type!="cost") | .value] | add // 0)
+                }
+              })
+            | from_entries
+          end
+        ),
+        without_skill: (
+          if $skill_ok != "1" then null else
+            {
+              cost_usd:     ([$skill_rows[] | select(.skill=="-" and .type=="cost") | .value] | add // 0),
+              total_tokens: ([$skill_rows[] | select(.skill=="-" and .type!="cost") | .value] | add // 0)
+            }
+          end
         )
       } end
     '

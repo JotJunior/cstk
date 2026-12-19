@@ -44,6 +44,7 @@ condicionais marcadas.
 - Chamadas de ferramenta: <n | nao medido>
 - Duracao: <Nm Ss | nao medido>
 - Consumo (OTel): <tokens> tokens, US$ <custo> | nao medido
+- Consumo por skill: <skill> (<tokens> tokens, US$ <custo>); ...; sem skill (<tokens> tokens, US$ <custo>) | nao medido   (issue #297; skills por custo decrescente)
 - Tarefas: <passed> concluidas, <failed> falharam  (ou "nao aplicavel")
 - Proxima instrucao: `<next_instruction saneada, sem crases>` | nao definida
 ```

@@ -194,6 +194,12 @@ _wsm_sanitize_ni() {
 _wsm_jq_extract_program() {
   cat <<'JQ'
 def valid_token: test("^[A-Za-z0-9._-]{1,64}$");
+# Nome de skill vem do label `skill_name` do exporter OTel: aceita tambem
+# `:` (skill de plugin, `plugin:skill`); fora disso, omitido.
+def sanitize_skill:
+  if ((. | type) == "string") and test("^[A-Za-z0-9._:-]{1,64}$") then .
+  else "(valor invalido omitido)"
+  end;
 def sanitize_token:
   if . == null then null
   elif ((. | type) == "string") and (. | valid_token) then .
@@ -225,6 +231,9 @@ def sanitize_token:
     | (if $otel == null then null else ($otel.total_tokens // null) end) as $tt_raw
     | (if $otel == null then null else ($otel.total_cost_usd // null) end) as $tc_raw
     | ($otel_present and ($tt_raw != null)) as $cost_measured
+    | (if $otel == null then null else ($otel.by_skill // null) end) as $bs_raw
+    | (if $otel == null then null else ($otel.without_skill // null) end) as $ws_raw
+    | ($cost_measured and ($bs_raw != null) and ($ws_raw != null)) as $skill_measured
     | {
         error: null,
         wave_id: $target.id,
@@ -248,7 +257,19 @@ def sanitize_token:
         cost: {
           total_tokens: (if $cost_measured then $tt_raw else null end),
           total_cost_usd: (if $cost_measured then $tc_raw else null end),
-          measured: $cost_measured
+          measured: $cost_measured,
+          by_skill: (if $skill_measured then
+              ($bs_raw | to_entries
+               | map({skill: (.key | sanitize_skill),
+                      total_tokens: (.value.total_tokens // null),
+                      total_cost_usd: (.value.cost_usd // null)})
+               | sort_by(-(.total_cost_usd // 0), .skill))
+            else null end),
+          without_skill: (if $skill_measured then
+              {total_tokens: ($ws_raw.total_tokens // null),
+               total_cost_usd: ($ws_raw.cost_usd // null)}
+            else null end),
+          skill_measured: $skill_measured
         },
         tasks: {
           applicable: $tasks_applicable,
@@ -293,6 +314,18 @@ _wsm_render_md() {
         | "\($tok) tokens, \($usd)"
       end;
 
+    def fmt_usage(tok; usd):
+      "\(tok) tokens, " + (if usd == null then "custo indisponivel"
+        else ("US$ " + ((((usd * 100) | round) / 100) | tostring)) end);
+
+    def fmt_skills(c):
+      if c.skill_measured != true then "nao medido"
+      else
+        ([c.by_skill[] | "\(.skill) (\(fmt_usage(.total_tokens; .total_cost_usd)))"]
+         + ["sem skill (\(fmt_usage(c.without_skill.total_tokens; c.without_skill.total_cost_usd)))"])
+        | join("; ")
+      end;
+
     def fmt_stages(xs):
       if (xs | length) == 0 then "(nenhuma)" else (xs | join(", ")) end;
 
@@ -325,6 +358,7 @@ _wsm_render_md() {
     "- Chamadas de ferramenta: \(fmt_tool_calls(.tool_calls))",
     "- Duracao: \(fmt_duration(.wallclock_seconds))",
     "- Consumo (OTel): \(fmt_cost(.cost))",
+    "- Consumo por skill: \(fmt_skills(.cost))",
     "- Tarefas: \(fmt_tasks(.tasks))",
     "- Proxima instrucao: \(fmt_next(.next_instruction))"
   '
