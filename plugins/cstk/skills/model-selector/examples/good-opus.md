@@ -57,7 +57,7 @@ sonnet
 ## Reproducao
 
 ```sh
-sh plugins/cstk/skills/model-selector/scripts/classify.sh "projete a api e refatore o modulo arquitetando o novo componente"
+sh <skill-dir>/scripts/classify.sh "projete a api e refatore o modulo arquitetando o novo componente"
 ```
 
 Exit code `0`. Stderr vazio.

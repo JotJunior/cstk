@@ -122,4 +122,66 @@ scenario_allowed_tools_sem_task_nem_agent() {
   fi
 }
 
+# --- Issue #301: o SKILL.md descreve o que o script emite de fato ---------
+
+SKILL_DIR="$REPO_ROOT/plugins/cstk/skills/model-selector"
+export SKILL_DIR
+
+scenario_secoes_documentadas_sao_as_que_o_classify_emite() {
+  # Fonte: saida real do classify.sh (o que model-routing.sh le). Cada
+  # header `## X` emitido precisa aparecer como `## X` no SKILL.md.
+  _out=$(sh "$SKILL_DIR/scripts/classify.sh" "rode o grep e conte ocorrencias" 2>&1) || {
+    _fail "classify.sh falhou" "$_out"; return 1; }
+  _heads=$(printf '%s\n' "$_out" | grep -E '^## ')
+  if [ "$(printf '%s\n' "$_heads" | grep -c .)" -ne 4 ]; then
+    _fail "classify.sh nao emitiu 4 secoes" "$_heads"; return 1
+  fi
+  _missing=""
+  _oldifs=$IFS; IFS='
+'
+  for _h in $_heads; do
+    grep -Fq "\`$_h\`" "$SKILL_MD" || _missing="$_missing [$_h]"
+  done
+  IFS=$_oldifs
+  if [ -n "$_missing" ]; then
+    _fail "SKILL.md nao documenta secao emitida" "$_missing"; return 1
+  fi
+}
+
+scenario_secoes_do_contrato_antigo_fora_do_skill_md() {
+  # Secoes do contrato original (skill-io.md arquivado) que o script nunca
+  # emitiu: nao podem voltar ao SKILL.md como formato de saida.
+  _hits=$(grep -nE '## (Sugestao|Sinais detectados|Acao sugerida)' "$SKILL_MD" || true)
+  if [ -n "$_hits" ]; then
+    _fail "SKILL.md cita secao que o classify.sh nao emite" "$_hits"; return 1
+  fi
+}
+
+scenario_invocacao_sem_caminho_do_repo() {
+  # `plugins/cstk/...` nao existe na copia instalada (~/.claude/skills/).
+  _hits=$(grep -rn 'sh plugins/cstk/skills/model-selector/scripts' "$SKILL_DIR" || true)
+  if [ -n "$_hits" ]; then
+    _fail "invocacao usa caminho do repositorio" "$_hits"; return 1
+  fi
+}
+
+scenario_links_relativos_do_skill_md_resolvem() {
+  _bad=""
+  for _l in $(grep -oE '\]\([^)#]+' "$SKILL_MD" | sed 's/^](//' | grep -v '://' | sort -u); do
+    [ -e "$SKILL_DIR/$_l" ] || _bad="$_bad $_l"
+  done
+  if [ -n "$_bad" ]; then
+    _fail "link relativo quebrado no SKILL.md" "$_bad"; return 1
+  fi
+}
+
+scenario_contagem_de_sinais_bate_com_catalogo() {
+  # Linhas de dado da tabela do catalogo (exclui header e separador).
+  _n=$(awk '/^\|/ && !/-+/ {c++} END {print c-1}' "$SKILL_DIR/references/sinais.md")
+  if ! grep -Eq "\\($_n sinais" "$SKILL_MD"; then
+    _fail "SKILL.md nao cita os $_n sinais do catalogo" \
+      "$(grep -nE '[0-9]+ sinais' "$SKILL_MD")"; return 1
+  fi
+}
+
 run_all_scenarios

@@ -1,6 +1,6 @@
 ---
 name: model-selector
-description: 'Heuristica deterministica que classifica uma tarefa por complexidade (rasa/media/profunda) e SUGERE modelo (haiku/sonnet/manter-atual). Use ANTES de invocar skill/subagente caro — os orquestradores a consomem via model-routing wave-select. Apenas sugere, nunca troca modelo. Skip: input nao-textual ou decisao que exige contexto externo (precos, billing, modelo corrente).'
+description: 'Heuristica deterministica que classifica uma tarefa por complexidade (rasa/media/profunda) e SUGERE modelo (haiku/sonnet/opus/manter-atual). Use ANTES de invocar skill/subagente caro — os orquestradores a consomem via model-routing wave-select. Apenas sugere, nunca troca modelo. Skip: input nao-textual ou decisao que exige contexto externo (precos, billing, modelo corrente).'
 argument-hint: "[input textual descrevendo a tarefa proxima a executar]"
 allowed-tools:
   - Read
@@ -38,35 +38,38 @@ NAO use quando:
 | Lado | Forma |
 |------|-------|
 | Input | UMA string textual, 0..4096 chars, sem null-byte |
-| Output sucesso | Markdown em stdout com 4 secoes fixas: `## Sugestao`, `## Sinais detectados`, `## Justificativa`, `## Acao sugerida` |
+| Output sucesso | Markdown em stdout com 4 secoes fixas, nesta ordem: `## Modelo Sugerido`, `## Score`, `## Justificativa`, `## Alternativa` |
 | Exit | `0` sucesso, `2` uso incorreto, `1` erro interno (catalogo ausente/invalido) |
 
-Contrato completo (campos obrigatorios, invariantes testaveis, edge
-cases): [`contracts/skill-io.md`](../../../docs/specs/model-selector/contracts/skill-io.md).
+`## Score` traz o inteiro 0..2 e duas linhas grep-able (`rasa=`,
+`score=`); a 1a linha de `## Justificativa` lista os sinais detectados.
+O contrato original (`skill-io.md`, arquivado) usava outras secoes; vale
+o que o script emite e `model-routing.sh` le.
 
-Exemplo minimo de output:
+Output literal de `classify.sh "rode o grep e conte ocorrencias"`:
 
 ```markdown
-## Sugestao
+## Modelo Sugerido
 
-**modelo**: haiku
-**score**: 2
-**alternativa**: sonnet
+haiku
 
-## Sinais detectados
+## Score
 
-- rode: rasa (peso=1)
-- grep: rasa (peso=1)
+2
+
+rasa=3 media=0 profunda=0 faixa=rasa
+score=2 modelo=haiku alternativa=sonnet
 
 ## Justificativa
 
-Verbos deterministicos (`rode`) + ferramenta POSIX (`grep`) indicam
-operacao mecanica. Faixa rasa vence com 2 sinais.
+sinais detectados: rode (rasa), grep (rasa), conte (rasa); contagens rasa=3 media=0 profunda=0; sinais consistentes em faixa unica (rasa); TETO 2 aplicado (score teto, dec-006).
 
-## Acao sugerida (operador humano)
+## Alternativa
 
-`/model haiku` (se operador quiser trocar; nao executado pela skill)
+sonnet
 ```
+
+Para trocar, o operador roda `/model <modelo>`; a skill nao executa.
 
 ## Invocacao
 
@@ -74,12 +77,12 @@ operacao mecanica. Faixa rasa vence com 2 sinais.
 # Via Skill tool (orquestrador):
 #   Skill(skill="model-selector", args="<texto descrevendo a tarefa>")
 
-# Via shell direto (humano testando):
-sh plugins/cstk/skills/model-selector/scripts/classify.sh "rode o grep e conte ocorrencias"
+# Via shell direto (<skill-dir> = diretorio deste SKILL.md):
+sh <skill-dir>/scripts/classify.sh "rode o grep e conte ocorrencias"
 ```
 
 A skill carrega o catalogo de sinais em
-[`references/sinais.md`](references/sinais.md) (15 sinais MVP — 5 por
+[`references/sinais.md`](references/sinais.md) (45 sinais, 15 por
 faixa). Operadores estendem editando esse arquivo (FR-004) — sem patch
 necessario.
 
@@ -88,9 +91,9 @@ necessario.
 Handshake skill ↔ orquestrador (`agente-00c`, `feature-00c`) — Refs:
 FR-007/008/009, research Decision 3.
 
-A skill emite stdout markdown (4 secoes — ver [`skill-io.md`](../../../docs/specs/model-selector/contracts/skill-io.md));
-o orquestrador parseia `modelo`/`score`/`alternativa`/`Sinais` e
-constroi uma `DecisaoDeAceite` via `state-decisions.sh register`. A
+A skill emite stdout markdown (4 secoes acima); `model-routing.sh`
+(`_mr_parse_skill_output`) le modelo, score, alternativa e a linha de
+sinais da `## Justificativa`, e o orquestrador constroi uma `DecisaoDeAceite` via `state-decisions.sh register`. A
 skill NAO escreve no state (Gotcha (e) + Principio IV).
 
 **Regras de score do runtime** (validadas empiricamente — resolve CHK064):
@@ -118,7 +121,7 @@ CHK065): orquestrador escolhe UMA forma, ambas aceitas:
 Contadores agregados (`sugestoes_total`, `por_modelo_sugerido.*`,
 `por_resultado.*`, `ultima_invocacao_iso`) em
 `metricas_acumuladas.model_selector` — schema canonico em
-[`state-extension.md`](../../../docs/specs/model-selector/contracts/state-extension.md)
+[`state-extension.md`](../../../../docs/specs/_archived/model-selector/contracts/state-extension.md)
 (FR-011); skill nao toca.
 
 ## Gotchas
@@ -166,7 +169,7 @@ faz I/O alem do diretorio do projeto-alvo (le `references/sinais.md`,
 escreve stdout/stderr). Operacao stateless por invocacao — nada de
 mutex, scheduler ou token persistente proprio. Quem spawna subagentes
 e/ou escreve `state.json` e o ORQUESTRADOR (ver
-[`contracts/state-extension.md`](../../../docs/specs/model-selector/contracts/state-extension.md)
+[`contracts/state-extension.md`](../../../../docs/specs/_archived/model-selector/contracts/state-extension.md)
 §Escopo — "a skill `model-selector` em si NAO escreve no state.json"
 + secao "## Integracao com orquestradores autonomos" acima).
 
@@ -174,13 +177,13 @@ e/ou escreve `state.json` e o ORQUESTRADOR (ver
 
 | Topico | Arquivo |
 |--------|---------|
-| Contrato canonico de I/O (input, output, exit codes, invariantes) | [`../../../docs/specs/model-selector/contracts/skill-io.md`](../../../docs/specs/model-selector/contracts/skill-io.md) |
-| Contrato de extensao do `state.json` (`metricas_acumuladas.model_selector`) | [`../../../docs/specs/model-selector/contracts/state-extension.md`](../../../docs/specs/model-selector/contracts/state-extension.md) |
-| Catalogo de sinais (15 MVP, extensivel) | [`references/sinais.md`](references/sinais.md) |
-| Spec funcional + FRs + Success Criteria | [`../../../docs/specs/model-selector/spec.md`](../../../docs/specs/model-selector/spec.md) |
-| Plan tecnico + Project Structure + Constitution Check | [`../../../docs/specs/model-selector/plan.md`](../../../docs/specs/model-selector/plan.md) |
-| Decisoes de research (9 decisoes tecnicas-chave) | [`../../../docs/specs/model-selector/research.md`](../../../docs/specs/model-selector/research.md) |
-| Cenarios E2E (quickstart) | [`../../../docs/specs/model-selector/quickstart.md`](../../../docs/specs/model-selector/quickstart.md) |
+| Contrato original de I/O (historico: as secoes de saida mudaram) | [`docs/specs/_archived/model-selector/contracts/skill-io.md`](../../../../docs/specs/_archived/model-selector/contracts/skill-io.md) |
+| Contrato de extensao do `state.json` (`metricas_acumuladas.model_selector`) | [`docs/specs/_archived/model-selector/contracts/state-extension.md`](../../../../docs/specs/_archived/model-selector/contracts/state-extension.md) |
+| Catalogo de sinais (45, extensivel) | [`references/sinais.md`](references/sinais.md) |
+| Spec funcional + FRs + Success Criteria | [`docs/specs/_archived/model-selector/spec.md`](../../../../docs/specs/_archived/model-selector/spec.md) |
+| Plan tecnico + Project Structure + Constitution Check | [`docs/specs/_archived/model-selector/plan.md`](../../../../docs/specs/_archived/model-selector/plan.md) |
+| Decisoes de research (9 decisoes tecnicas-chave) | [`docs/specs/_archived/model-selector/research.md`](../../../../docs/specs/_archived/model-selector/research.md) |
+| Cenarios E2E (quickstart) | [`docs/specs/_archived/model-selector/quickstart.md`](../../../../docs/specs/_archived/model-selector/quickstart.md) |
 | Exemplo good-case — faixa rasa → `haiku` | [`examples/good-haiku.md`](examples/good-haiku.md) |
 | Exemplo good-case — faixa media → `sonnet` | [`examples/good-sonnet.md`](examples/good-sonnet.md) |
 | Exemplo good-case — faixa profunda → `opus` | [`examples/good-opus.md`](examples/good-opus.md) |

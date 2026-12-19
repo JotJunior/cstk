@@ -148,7 +148,7 @@ hierarquico — a fonte unica e este arquivo.
      ponderado por contagem e nao por presenca; documentacao de
      edge cases para pesos heterogeneos ficou fora do escopo — use
      `peso=1` salvo justificativa empirica.
-4. Salve. Rode `sh plugins/cstk/skills/model-selector/scripts/classify.sh
+4. Salve. Rode `sh <skill-dir>/scripts/classify.sh
    "<input que cite o verbo novo>"` para validar que o sinal e
    detectado. Output deve listar o termo novo na linha `sinais
    detectados:` da `## Justificativa`.
