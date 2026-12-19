@@ -5,6 +5,43 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.35.0] - 2026-12-19
+
+A `owasp-security` passa a tratar publicacao por tag ou release como um caminho
+que nao passa por revisao, com o caso 1Password de novembro de 2026. O custo por
+onda ganha o recorte por skill, lido do label `skill_name` que os contadores
+OTel ja trazem.
+
+### Added
+
+- **Publicacao por tag ou release na `owasp-security` (#296).** Regra nova em
+  "Dependencies, CI and release" (`SKILL.md`): uma tag ou release nao prova
+  revisao, e o achado nomeia quem cria a tag, a entrada, o controle que falta
+  (ruleset de tags, `environment:` protegido com revisores, segredo de escrita
+  no repositorio) e o resultado; sem os fatos do host, `needs_validation`.
+  `references/api-cicd.md` ganha a subsecao "CICD-SEC-1 / CICD-SEC-5" com par
+  UNSAFE/SAFE e o caso 1Password, e 3 itens no checklist de CI/CD;
+  `checklist/references/security.md` ganha o item de requisito. Cenario
+  `scenario_publicacao_por_tag_e_segredos` e eval fora do gate
+  `tests/eval/eval_owasp-tag-release.sh` (PR #298).
+- **Custo e tokens por skill (#297).** `otel-usage.sh snapshot` grava
+  `skill_name` como coluna do TSV e o header `# skill_label`; o `delta` ganha
+  `by_skill` e `without_skill`, `null` quando algum snapshot nao tem a coluna
+  ou nenhum scrape trouxe o label. O total da onda nao muda, e snapshot do
+  formato anterior segue medindo o total. `wave-summary.sh` mostra a linha
+  `Consumo por skill` e os campos `cost.by_skill`, `cost.without_skill` e
+  `cost.skill_measured` (PR #299).
+
+### Changed
+
+- **Documentacao de telemetria (#295, #297).** Os READMEs avisam que custos
+  medidos antes e depois do Claude Code 2.1.349 nao sao comparaveis (a versao
+  passou a contar requisicoes em background). `docs/cstk-usage.md` explica
+  `OTEL_LOG_TOOL_NAMES` contra `OTEL_LOG_TOOL_DETAILS` e por que o cstk nao
+  liga nenhuma das duas. A #295 fechou sem snippet de `permissions`: na
+  2.1.349, `git status` e `git log` rodaram sem pergunta nem recusa em
+  `claude -p` nos modos `default`, `acceptEdits` e `auto`.
+
 ## [10.34.1] - 2026-12-17
 
 Corrige as unidades da contagem de tokens no painel: o pedido original citava
@@ -10020,6 +10057,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.35.0]: https://github.com/JotJunior/cstk/releases/tag/v10.35.0
 [10.34.1]: https://github.com/JotJunior/cstk/releases/tag/v10.34.1
 [10.34.0]: https://github.com/JotJunior/cstk/releases/tag/v10.34.0
 [10.33.1]: https://github.com/JotJunior/cstk/releases/tag/v10.33.1
