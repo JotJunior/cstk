@@ -5,6 +5,27 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.35.1] - 2026-12-19
+
+O `SKILL.md` da `model-selector` descrevia um formato de saida que o
+`classify.sh` nunca emitiu e mandava rodar o script por um caminho que so existe
+dentro do repositorio. Numa sessao real, o proprio modelo apontou as duas
+divergencias.
+
+### Fixed
+
+- **`model-selector` alinhada ao script (#301).** O `SKILL.md` passa a mostrar a
+  saida literal do `classify.sh` (`## Modelo Sugerido`, `## Score`,
+  `## Justificativa`, `## Alternativa`), que e o que `model-routing.sh`
+  (`_mr_parse_skill_output`) le; antes citava `## Sugestao`,
+  `## Sinais detectados` e `## Acao sugerida`. A invocacao vira
+  `sh <skill-dir>/scripts/classify.sh` (tambem nos 3 exemplos e em
+  `references/sinais.md`), os links da spec apontam para
+  `docs/specs/_archived/model-selector/` com a profundidade do layout
+  `plugins/`, o catalogo e citado como 45 sinais (15 por faixa) e a
+  `description` inclui `opus`. 5 cenarios novos em
+  `tests/cstk/test_model_selector_skill_lines.sh` (PR #302).
+
 ## [10.35.0] - 2026-12-19
 
 A `owasp-security` passa a tratar publicacao por tag ou release como um caminho
@@ -10057,6 +10078,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.35.1]: https://github.com/JotJunior/cstk/releases/tag/v10.35.1
 [10.35.0]: https://github.com/JotJunior/cstk/releases/tag/v10.35.0
 [10.34.1]: https://github.com/JotJunior/cstk/releases/tag/v10.34.1
 [10.34.0]: https://github.com/JotJunior/cstk/releases/tag/v10.34.0
