@@ -5,6 +5,44 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.36.0] - 2026-12-20
+
+Com `"disableAllHooks": true` o Claude Code nao roda nenhum hook — nem os do
+projeto, nem os do local, nem os do plugin. Mesmo assim o
+`guard-hooks-status.sh check` dizia que os hooks estavam ativos e o
+`tick-mode` respondia `hook`: a guarda de Bash ficava inerte e `tool_calls`
+ficava em 0 sem aviso nenhum.
+
+### Added
+
+- **Subcomando `guard-hooks-status.sh hooks-disabled --projeto-alvo-path P`
+  (#303).** Read-only. Responde `disabled`, `enabled` ou `indeterminate` e a
+  camada que decidiu (`local`, `user`, `project`, `user,project` ou `-`). Segue
+  a regra medida no Claude Code 2.1.353:
+  - se `.claude/settings.local.json` tem a chave, vale o valor dele;
+  - senao, os hooks ficam desligados quando o settings de usuario OU o
+    `.claude/settings.json` tem `true`. Um `false` numa dessas duas camadas nao
+    religa o `true` da outra.
+
+  A doc de hooks do Claude Code descreve outra precedencia, que nao bate com o
+  comportamento observado. Sem `jq`, a leitura e textual e um caso ambiguo vira
+  `indeterminate`.
+
+### Fixed
+
+- **`check` acusa hooks desligados (#303).** A tabela TSV nao muda. Com os
+  hooks desligados, sai 1 e escreve em stderr uma linha `ATENCAO:` que cita o
+  arquivo. Valor ilegivel ou nao-booleano so gera um `AVISO:` e nao muda o exit.
+  Sem a chave, a saida e identica a de antes.
+- **`tick-mode` responde `manual` com os hooks desligados (#303).** Essa checagem
+  vem antes do ramo do plugin; `indeterminate` nao rebaixa o modo.
+- **`cstk setup` nao oferece `cstk hooks install` quando ele nao religaria nada
+  (#303).** A area de hooks vira `failed`, com a remediacao para a chave, e a
+  checagem roda antes do dedup do plugin, que antes respondia "ja configurado".
+  Um runtime antigo, sem o subcomando, segue o fluxo anterior.
+
+Fora do escopo: `CLAUDE_CONFIG_DIR` e o settings gerenciado (managed settings).
+
 ## [10.35.1] - 2026-12-19
 
 O `SKILL.md` da `model-selector` descrevia um formato de saida que o
@@ -10078,6 +10116,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.36.0]: https://github.com/JotJunior/cstk/releases/tag/v10.36.0
 [10.35.1]: https://github.com/JotJunior/cstk/releases/tag/v10.35.1
 [10.35.0]: https://github.com/JotJunior/cstk/releases/tag/v10.35.0
 [10.34.1]: https://github.com/JotJunior/cstk/releases/tag/v10.34.1
