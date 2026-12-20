@@ -547,6 +547,20 @@ guard-hooks-status.sh check --projeto-alvo-path .
 # <hook>  present|missing  registered|unregistered  current|stale|unknown
 ```
 
+Provisioned hooks can still be switched off. With `"disableAllHooks": true`
+Claude Code runs no hook at all — project, local and plugin hooks alike — so
+the Bash guard is inert and `tool_calls` stays at 0. `check` leaves the table
+unchanged but exits 1 with an `ATENCAO:` line naming the file, `tick-mode`
+answers `manual`, and `cstk setup` reports the area as failed instead of
+offering `cstk hooks install`, which would not turn anything back on
+(issue #303). The rule, measured on Claude Code 2.1.353: if
+`.claude/settings.local.json` sets the key, its value wins; otherwise the
+hooks are off when either your user settings or the project's
+`.claude/settings.json` sets `true`. A user `false` does not override a
+project `true`, nor the other way round. `guard-hooks-status.sh
+hooks-disabled --projeto-alvo-path .` prints the verdict and the deciding
+layer.
+
 Re-run `cstk hooks install` after every cstk upgrade that touches the hooks:
 the copies under `.claude/hooks/` are snapshots and nothing reconciles them
 with the catalog. A **stale** copy is as harmful as a missing one — it runs

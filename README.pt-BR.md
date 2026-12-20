@@ -540,6 +540,19 @@ guard-hooks-status.sh check --projeto-alvo-path .
 # <hook>  present|missing  registered|unregistered  current|stale|unknown
 ```
 
+Hooks provisionados ainda podem estar desligados. Com `"disableAllHooks":
+true` o Claude Code não roda hook nenhum — nem os do projeto, nem os do local,
+nem os do plugin —, então a guarda de Bash fica inerte e `tool_calls` fica
+em 0. O `check` mantém a tabela, mas sai 1 com uma linha `ATENCAO:` citando o
+arquivo, o `tick-mode` responde `manual` e o `cstk setup` marca a área como
+falha em vez de oferecer `cstk hooks install`, que não religaria nada
+(issue #303). A regra, medida no Claude Code 2.1.353: se o
+`.claude/settings.local.json` tem a chave, vale o valor dele; senão, os hooks
+ficam desligados quando o seu settings de usuário ou o `.claude/settings.json`
+do projeto tiver `true`. O `false` do usuário não religa o `true` do projeto,
+nem o contrário. `guard-hooks-status.sh hooks-disabled --projeto-alvo-path .`
+mostra o veredito e a camada que decide.
+
 Rode `cstk hooks install` de novo após todo upgrade do cstk que toque os
 hooks: as cópias em `.claude/hooks/` são snapshots e nada as reconcilia com o
 catálogo. Cópia **stale** é tão danosa quanto ausente — roda um conjunto de
