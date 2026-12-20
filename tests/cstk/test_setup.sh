@@ -393,10 +393,18 @@ STUB
   assert_exit 0 env PATH="$_stubbin:$PATH" HOME="$_home" CSTK_LIB="$CSTK_LIB" \
     sh "$CSTK" setup --project-path "$_repo" --dry-run || return 1
 
-  _n=$(wc -l < "$_calls" | tr -d ' ')
+  # Conta so as chamadas de `check` (SEC-03 e sobre elas); a consulta
+  # `hooks-disabled` (issue #303) e uma 4a chamada separada e unica.
+  _n=$(grep -c '^check ' "$_calls")
   if [ "$_n" != "3" ]; then
     _fail "scenario_hooks_three_calls_isolated" \
-      "esperava exatamente 3 chamadas, obteve $_n: $(cat "$_calls")"
+      "esperava exatamente 3 chamadas de check, obteve $_n: $(cat "$_calls")"
+    return 1
+  fi
+  _n_dis=$(grep -c '^hooks-disabled ' "$_calls")
+  if [ "$_n_dis" != "1" ]; then
+    _fail "scenario_hooks_three_calls_isolated" \
+      "esperava 1 consulta hooks-disabled, obteve $_n_dis: $(cat "$_calls")"
     return 1
   fi
 
@@ -406,7 +414,7 @@ STUB
     return 1
   fi
 
-  _n_baseline=$(grep -vc -- '--verify-registration\|--include-loose-usage' "$_calls")
+  _n_baseline=$(grep '^check ' "$_calls" | grep -vc -- '--verify-registration\|--include-loose-usage')
   if [ "$_n_baseline" != "1" ]; then
     _fail "scenario_hooks_three_calls_isolated" \
       "esperava exatamente 1 chamada baseline sem flags, obteve $_n_baseline"
@@ -1529,10 +1537,12 @@ STUB
       "esperado exit 0, obtido $_CAPTURED_EXIT (stderr: $_CAPTURED_STDERR)"
     return 1
   fi
-  _n=$(wc -l < "$_calls" | tr -d ' ')
+  # So a consulta hooks-disabled (issue #303) roda antes do dedup; nenhum
+  # `check` (a deteccao classica e pulada).
+  _n=$(grep -c '^check ' "$_calls")
   if [ "$_n" != "0" ]; then
     _fail "scenario_setup_hooks_dedup_skip_quando_plugin_cobre" \
-      "guard-hooks-status.sh nao deveria ser chamado (dedup pula deteccao classica); chamadas=$_n"
+      "guard-hooks-status.sh check nao deveria ser chamado (dedup pula deteccao classica); chamadas=$_n"
     return 1
   fi
   case "$_CAPTURED_STDERR" in
@@ -1585,7 +1595,7 @@ STUB
       "esperado exit 0, obtido $_CAPTURED_EXIT (stderr: $_CAPTURED_STDERR)"
     return 1
   fi
-  _n=$(wc -l < "$_calls" | tr -d ' ')
+  _n=$(grep -c '^check ' "$_calls")
   if [ "$_n" != "3" ]; then
     _fail "scenario_setup_hooks_dedup_f4_prossegue_classico" \
       "esperava 3 chamadas classicas (F4 nao deve pular deteccao), obteve $_n"
@@ -1596,6 +1606,149 @@ STUB
     *)
       _fail "scenario_setup_hooks_dedup_f4_prossegue_classico" \
         "esperava aviso F4 em stderr: $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+}
+
+# ==== issue #303: disableAllHooks desliga todos os hooks ====
+#
+# Com a chave ligada o `check` sai 1, que o fluxo antigo lia como "hooks
+# ausentes" e oferecia `hooks install` — que nao religa nada. E o dedup do
+# plugin dizia "ja configurado", mas a chave desliga tambem o plugin.
+
+# Ponta a ponta com o guard-hooks-status.sh REAL do repo: `true` no settings
+# do usuario (HOME do fixture) => area failed, exit 1, nenhuma escrita.
+scenario_setup_hooks_disable_all_hooks_falha_sem_aplicar() {
+  _repo="$TMPDIR_TEST/repo-setup-disabled"
+  _make_repo "$_repo"
+  _home="$TMPDIR_TEST/home-setup-disabled"
+  mkdir -p "$_home/.claude"
+  printf '{"disableAllHooks": true}\n' > "$_home/.claude/settings.json"
+  _make_fake_catalog "$_home" >/dev/null
+
+  capture env HOME="$_home" CSTK_LIB="$CSTK_LIB" \
+    sh "$CSTK" setup --project-path "$_repo" --yes
+  if [ "$_CAPTURED_EXIT" != "1" ]; then
+    _fail "scenario_setup_hooks_disable_all_hooks_falha_sem_aplicar" \
+      "esperado exit 1 (hooks desligados), obtido $_CAPTURED_EXIT (stderr: $_CAPTURED_STDERR)"
+    return 1
+  fi
+  if [ -e "$_repo/.claude" ]; then
+    _fail "scenario_setup_hooks_disable_all_hooks_falha_sem_aplicar" \
+      "disableAllHooks nao pode levar a 'hooks install'; .claude foi criado no projeto"
+    return 1
+  fi
+  case "$_CAPTURED_STDERR" in
+    *"disableAllHooks=true em $_home/.claude/settings.json"*) ;;
+    *)
+      _fail "scenario_setup_hooks_disable_all_hooks_falha_sem_aplicar" \
+        "esperava motivo citando a chave e o arquivo do usuario: $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+  case "$_CAPTURED_STDERR" in
+    *'"disableAllHooks": false em '"$_repo"'/.claude/settings.local.json'*) ;;
+    *)
+      _fail "scenario_setup_hooks_disable_all_hooks_falha_sem_aplicar" \
+        "esperava remediacao apontando o settings.local.json: $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+}
+
+# Plugin cobrindo os hooks + chave ligada: o dedup NAO pode responder
+# "ja configurado" — a consulta vem antes dele.
+scenario_setup_hooks_disabled_vence_dedup_do_plugin() {
+  _repo="$TMPDIR_TEST/repo-setup-disabled-plugin"
+  _make_repo "$_repo"
+  _home="$TMPDIR_TEST/home-setup-disabled-plugin"
+  mkdir -p "$_home"
+  _setup_plugin_home_fixture "$_home" with-hooks
+
+  _stubbin="$TMPDIR_TEST/stubbin-disabled-plugin"
+  mkdir -p "$_stubbin"
+  _calls="$TMPDIR_TEST/gh-calls-disabled-plugin.log"
+  : > "$_calls"
+  cat > "$_stubbin/guard-hooks-status.sh" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> "$_calls"
+case "\$1" in
+  hooks-disabled) printf 'disabled\tproject\n'; exit 0 ;;
+esac
+exit 1
+STUB
+  chmod +x "$_stubbin/guard-hooks-status.sh"
+
+  capture env PATH="$_stubbin:$PATH" HOME="$_home" CSTK_LIB="$CSTK_LIB" \
+    sh "$CSTK" setup --project-path "$_repo" --dry-run
+  if [ "$_CAPTURED_EXIT" != "1" ]; then
+    _fail "scenario_setup_hooks_disabled_vence_dedup_do_plugin" \
+      "esperado exit 1, obtido $_CAPTURED_EXIT (stderr: $_CAPTURED_STDERR)"
+    return 1
+  fi
+  case "$_CAPTURED_STDERR" in
+    *"plugin vence"*)
+      _fail "scenario_setup_hooks_disabled_vence_dedup_do_plugin" \
+        "dedup do plugin nao pode responder com a chave ligada: $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+  case "$_CAPTURED_STDERR" in
+    *"disableAllHooks=true em $_repo/.claude/settings.json"*) ;;
+    *)
+      _fail "scenario_setup_hooks_disabled_vence_dedup_do_plugin" \
+        "esperava motivo citando o settings.json do projeto: $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+  _n=$(grep -c '^check ' "$_calls")
+  [ "$_n" = 0 ] || {
+    _fail "scenario_setup_hooks_disabled_vence_dedup_do_plugin" "nenhum check esperado, obtido $_n"
+    return 1
+  }
+}
+
+# Runtime anterior ao subcomando (exit 2 em hooks-disabled): fluxo antigo
+# intacto — nada de veredito inventado.
+scenario_setup_hooks_disabled_runtime_antigo_segue_fluxo() {
+  _repo="$TMPDIR_TEST/repo-setup-disabled-old"
+  _make_repo "$_repo"
+  _home="$TMPDIR_TEST/home-setup-disabled-old"
+  mkdir -p "$_home"
+  _stubbin="$TMPDIR_TEST/stubbin-disabled-old"
+  mkdir -p "$_stubbin"
+  cat > "$_stubbin/guard-hooks-status.sh" <<'STUB'
+#!/bin/sh
+case "$1" in
+  hooks-disabled) printf 'guard-hooks-status: subcomando desconhecido: hooks-disabled\n' >&2; exit 2 ;;
+esac
+case "$*" in
+  *--verify-registration*)
+    printf 'pretooluse-bash-guard.sh\tpresent\tregistered\tcurrent\tcanonical\n'
+    printf 'posttooluse-tool-call-tick.sh\tpresent\tregistered\tcurrent\tcanonical\n'
+    exit 0 ;;
+  *)
+    printf 'pretooluse-bash-guard.sh\tpresent\tregistered\tcurrent\n'
+    printf 'posttooluse-tool-call-tick.sh\tpresent\tregistered\tcurrent\n'
+    exit 0 ;;
+esac
+STUB
+  chmod +x "$_stubbin/guard-hooks-status.sh"
+  capture env PATH="$_stubbin:$PATH" HOME="$_home" CSTK_LIB="$CSTK_LIB" \
+    sh "$CSTK" setup --project-path "$_repo" --dry-run
+  case "$_CAPTURED_STDERR" in
+    *"[OK] hooks"*) ;;
+    *)
+      _fail "scenario_setup_hooks_disabled_runtime_antigo_segue_fluxo" \
+        "esperava hooks ja configurado (fluxo antigo): $_CAPTURED_STDERR"
+      return 1
+      ;;
+  esac
+  case "$_CAPTURED_STDERR" in
+    *disableAllHooks*)
+      _fail "scenario_setup_hooks_disabled_runtime_antigo_segue_fluxo" \
+        "runtime antigo nao pode gerar veredito sobre disableAllHooks: $_CAPTURED_STDERR"
       return 1
       ;;
   esac

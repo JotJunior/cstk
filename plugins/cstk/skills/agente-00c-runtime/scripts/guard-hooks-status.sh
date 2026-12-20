@@ -65,8 +65,9 @@
 #         irresolvivel (nao e veredito, nao reprova).
 #       — stderr: diagnostico + comando de remediacao (suprimido por --quiet).
 #       — exit 0 se os 3 estao present+registered+(current|unknown), e (com
-#         --verify-registration) nenhum "divergent"; 1 caso contrario
-#         (inclui stale e divergent).
+#         --verify-registration) nenhum "divergent", e disableAllHooks nao
+#         desliga os hooks (issue #303); 1 caso contrario (inclui stale,
+#         divergent e disabled).
 #
 #       --include-loose-usage (feature cstk-setup, FASE 2.1, FR-002/FR-008):
 #         extensao ADITIVA — acrescenta uma 4a LINHA TSV para
@@ -113,6 +114,19 @@
 #         runtime antigo que rejeita qualquer uma delas perderia tambem o
 #         veredito basico que ele SABE responder.
 #
+#   guard-hooks-status.sh hooks-disabled --projeto-alvo-path PATH
+#       (issue #303) — a chave `disableAllHooks` desliga TODOS os hooks
+#       (projeto, local e plugin)? Consulta READ-ONLY e aditiva: o TSV de
+#       `check` nao muda. stdout, uma linha:
+#             <disabled|enabled|indeterminate>\t<local|user|project|user,project|->
+#         Regra medida (2.1.353): chave no settings.local.json vence; sem
+#         ela, desligado se usuario OU projeto tiver `true` (ver o bloco
+#         QUARTO MODO DE FALHA). "indeterminate" = JSON invalido ou valor
+#         nao-booleano numa camada que poderia decidir.
+#       — exit 0 sempre (consulta), 2 uso incorreto.
+#       Consumidores: `check` (disabled => ATENCAO em stderr + exit 1; TSV
+#       inalterado), `tick-mode` (disabled => "manual") e `cstk setup`.
+#
 #   guard-hooks-status.sh tick-mode --projeto-alvo-path PATH
 #       — stdout: "hook" se posttooluse-tool-call-tick.sh esta ativo
 #         (present+registered) E capaz de enxergar o backend em uso; senao
@@ -128,6 +142,8 @@
 #         O rebaixamento e condicionado ao par (cego + sqlite) de proposito:
 #         copia cega sobre backend JSON SEGUE funcionando, e devolver
 #         "manual" ali produziria contagem DUPLA (hook + tick manual).
+#         Tambem "manual" quando disableAllHooks desliga os hooks (issue
+#         #303), testado ANTES do ramo do plugin (a chave desliga o plugin).
 #       — exit 0 sempre (0 = consulta respondida, nao veredito).
 #
 # Override do catalogo (so para teste/diagnostico):
@@ -139,7 +155,8 @@
 #
 # Exit codes:
 #   0  check: tudo provisionado e atual | tick-mode: consulta respondida
-#   1  check: pelo menos um hook ausente, nao-registrado ou stale
+#   1  check: pelo menos um hook ausente, nao-registrado ou stale, ou
+#      disableAllHooks=true desliga todos os hooks
 #   2  uso incorreto
 #
 # READ-ONLY por construcao: nao copia hook, nao edita settings.json, nao
@@ -475,6 +492,120 @@ GHVR
   return 0
 }
 
+# ---------------------------------------------------------------------------
+# QUARTO MODO DE FALHA: hooks provisionados, mas DESLIGADOS (issue #303)
+# ---------------------------------------------------------------------------
+# A chave `disableAllHooks: true` faz o Claude Code nao executar NENHUM hook
+# — os do projeto, os do settings.local.json E os do plugin (so hooks de
+# settings gerenciado escapam). Sem ler a chave, `check` dizia "2/2 ativos"
+# e `tick-mode` dizia "hook" com a guarda de Bash inerte e tool_calls=0.
+#
+# Precedencia MEDIDA no Claude Code 2.1.353 (claude -p real, hook PreToolUse
+# gravando marcador; a doc de hooks diz o contrario e nao bate):
+#   - <PAP>/.claude/settings.local.json com a chave => vale o valor dele
+#     (`false` ali religa mesmo com `true` no usuario ou no projeto);
+#   - sem a chave no local => desligado se o usuario ($HOME/.claude/
+#     settings.json) OU o projeto (<PAP>/.claude/settings.json) tiver `true`.
+#     Usuario `false` NAO religa um `true` do projeto, e projeto `false` NAO
+#     religa um `true` do usuario.
+#   - vale onde esta a CHAVE, nao onde o hook esta registrado (hook so no
+#     local + `true` no projeto = desligado).
+# Fora do escopo: settings gerenciado (managed) e CLAUDE_CONFIG_DIR — o
+# script inteiro (inclusive a deteccao de plugin) le $HOME/.claude, e
+# respeitar a variavel so aqui o deixaria inconsistente.
+
+# _gh_disable_value FILE -> "true" | "false" | "unset" | "invalid".
+# Com jq: leitura exata da chave de topo. Sem jq (o script nao exige jq):
+# leitura textual; chave citada sem par `: true`/`: false` inequivoco =>
+# "invalid" (na duvida, indeterminado — nunca "unset" por omissao).
+_gh_disable_value() {
+  [ -f "$1" ] || { printf 'unset'; return 0; }
+  if command -v jq >/dev/null 2>&1; then
+    _gh_dv=$(jq -r '
+      if type != "object" then "invalid"
+      elif (has("disableAllHooks") | not) then "unset"
+      elif .disableAllHooks == true then "true"
+      elif .disableAllHooks == false then "false"
+      else "invalid" end
+    ' -- "$1" 2>/dev/null) || _gh_dv="invalid"
+    case "$_gh_dv" in
+      true|false|unset|invalid) ;;
+      '') _gh_dv="unset" ;;  # arquivo vazio: nenhuma chave
+      *) _gh_dv="invalid" ;;
+    esac
+    printf '%s' "$_gh_dv"
+    return 0
+  fi
+  grep -Fq -- '"disableAllHooks"' "$1" 2>/dev/null || { printf 'unset'; return 0; }
+  _gh_dv_t=0
+  _gh_dv_f=0
+  grep -Eq -- '"disableAllHooks"[[:space:]]*:[[:space:]]*true' "$1" 2>/dev/null && _gh_dv_t=1
+  grep -Eq -- '"disableAllHooks"[[:space:]]*:[[:space:]]*false' "$1" 2>/dev/null && _gh_dv_f=1
+  if [ "$_gh_dv_t" = 1 ] && [ "$_gh_dv_f" = 0 ]; then
+    printf 'true'
+  elif [ "$_gh_dv_f" = 1 ] && [ "$_gh_dv_t" = 0 ]; then
+    printf 'false'
+  else
+    printf 'invalid'
+  fi
+  return 0
+}
+
+# _gh_disabled_state PAP -> stdout "<disabled|enabled|indeterminate>\t<fonte>"
+# fonte: "local", "user", "project", "user,project" (as camadas que decidem)
+# ou "-" (nenhuma chave). SEMPRE exit 0 (consumido em $(...) sob set -e).
+_gh_disabled_state() {
+  _gh_ds_local=$(_gh_disable_value "$1/.claude/settings.local.json")
+  case "$_gh_ds_local" in
+    true)    printf 'disabled\tlocal\n'; return 0 ;;
+    false)   printf 'enabled\tlocal\n'; return 0 ;;
+    invalid) printf 'indeterminate\tlocal\n'; return 0 ;;
+  esac
+  _gh_ds_user="unset"
+  if [ -n "${HOME:-}" ]; then
+    _gh_ds_user=$(_gh_disable_value "$HOME/.claude/settings.json")
+  fi
+  _gh_ds_proj=$(_gh_disable_value "$1/.claude/settings.json")
+  _gh_ds_src=""
+  [ "$_gh_ds_user" = true ] && _gh_ds_src="user"
+  [ "$_gh_ds_proj" = true ] && _gh_ds_src="${_gh_ds_src:+$_gh_ds_src,}project"
+  if [ -n "$_gh_ds_src" ]; then
+    printf 'disabled\t%s\n' "$_gh_ds_src"
+    return 0
+  fi
+  [ "$_gh_ds_user" = invalid ] && _gh_ds_src="user"
+  [ "$_gh_ds_proj" = invalid ] && _gh_ds_src="${_gh_ds_src:+$_gh_ds_src,}project"
+  if [ -n "$_gh_ds_src" ]; then
+    printf 'indeterminate\t%s\n' "$_gh_ds_src"
+    return 0
+  fi
+  printf 'enabled\t-\n'
+  return 0
+}
+
+# _gh_disabled_files PAP FONTE -> caminhos (separados por ", ") das camadas.
+_gh_disabled_files() {
+  _gh_df_out=""
+  case ",$2," in *,local,*) _gh_df_out="$1/.claude/settings.local.json" ;; esac
+  case ",$2," in *,user,*) _gh_df_out="${_gh_df_out:+$_gh_df_out, }$HOME/.claude/settings.json" ;; esac
+  case ",$2," in *,project,*) _gh_df_out="${_gh_df_out:+$_gh_df_out, }$1/.claude/settings.json" ;; esac
+  printf '%s' "$_gh_df_out"
+}
+
+_gh_cmd_hooks_disabled() {
+  _pap=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --projeto-alvo-path) _pap=$2; shift 2 ;;
+      *) _gh_die_usage "hooks-disabled: flag desconhecida: $1" ;;
+    esac
+  done
+  [ -n "$_pap" ] || _gh_die_usage "hooks-disabled: --projeto-alvo-path obrigatorio"
+  [ -d "$_pap" ] || _gh_die_usage "hooks-disabled: --projeto-alvo-path nao e diretorio: $_pap"
+  _gh_disabled_state "$_pap"
+  return 0
+}
+
 _gh_cmd_check() {
   _pap=""
   _quiet=0
@@ -491,6 +622,12 @@ _gh_cmd_check() {
   done
   [ -n "$_pap" ] || _gh_die_usage "check: --projeto-alvo-path obrigatorio"
   [ -d "$_pap" ] || _gh_die_usage "check: --projeto-alvo-path nao e diretorio: $_pap"
+
+  # issue #303: nao muda o TSV (consumidores parseiam as colunas); muda o
+  # exit (disabled => 1) e o stderr. Chave ausente => saida identica.
+  _dis_line=$(_gh_disabled_state "$_pap")
+  _dis_state=${_dis_line%%	*}
+  _dis_src=${_dis_line#*	}
 
   _missing=0
   _stale=0
@@ -620,10 +757,26 @@ _gh_cmd_check() {
     fi
   fi
 
+  if [ "$_quiet" = 0 ]; then
+    case "$_dis_state" in
+      disabled)
+        _gh_err "ATENCAO: disableAllHooks=true em $(_gh_disabled_files "$_pap" "$_dis_src") — o Claude Code NAO executa nenhum hook (nem os do plugin). Estado real: guarda de Bash INERTE, tool_calls=0, mesmo com os hooks provisionados (issue #303)."
+        if [ "$_dis_src" = local ]; then
+          _gh_err "  Remediacao: remova a chave (ou troque por false) em $_pap/.claude/settings.local.json. Reinstalar os hooks NAO resolve."
+        else
+          _gh_err "  Remediacao: remova a chave (ou troque por false) nos arquivos acima, ou ponha \"disableAllHooks\": false em $_pap/.claude/settings.local.json (a camada local vence as demais). Reinstalar os hooks NAO resolve."
+        fi
+        ;;
+      indeterminate)
+        _gh_err "AVISO: nao foi possivel ler disableAllHooks em $(_gh_disabled_files "$_pap" "$_dis_src") (JSON invalido ou valor nao-booleano) — se a chave estiver ligada, nenhum hook roda nesta sessao."
+        ;;
+    esac
+  fi
+
   # Origem plugin: informativo, nunca anomalia. Sem esta linha o operador ve
   # "N/N ativos" sem saber de onde vem, e nao entende por que nao ha nada em
-  # <PAP>/.claude/hooks/.
-  if [ "$_quiet" = 0 ] && [ "$_plugin_hooks" -gt 0 ]; then
+  # <PAP>/.claude/hooks/. Omitida com disableAllHooks=true: "ativos" seria falso.
+  if [ "$_quiet" = 0 ] && [ "$_plugin_hooks" -gt 0 ] && [ "$_dis_state" != disabled ]; then
     _gh_err "$_plugin_hooks de $_GH_HOOKS_TOTAL hooks 00c sao providos pelo PLUGIN cstk (hooks.json), nao pela copia classica em $_pap/.claude/hooks/ — ativos, nada a provisionar."
   fi
   if [ "$_quiet" = 0 ] && [ "$_dup_hooks" -gt 0 ]; then
@@ -631,7 +784,10 @@ _gh_cmd_check() {
     _gh_err "  Remediacao: remova o bloco classico (o plugin vence) — 'cstk hooks install --project-path $_pap' oferece a remocao."
   fi
 
-  [ "$_missing" -eq 0 ] && [ "$_stale" -eq 0 ] && [ "$_divergent" -eq 0 ] && return 0
+  if [ "$_missing" -eq 0 ] && [ "$_stale" -eq 0 ] && [ "$_divergent" -eq 0 ]; then
+    [ "$_dis_state" = disabled ] && return 1
+    return 0
+  fi
 
   if [ "$_quiet" = 0 ]; then
     if [ "$_missing" -gt 0 ]; then
@@ -671,6 +827,16 @@ _gh_cmd_tick_mode() {
   done
   [ -n "$_pap" ] || _gh_die_usage "tick-mode: --projeto-alvo-path obrigatorio"
 
+  # disableAllHooks=true (issue #303): nenhum hook roda, nem o do plugin —
+  # por isso este teste vem ANTES do ramo do plugin. Sem ele o orquestrador
+  # nao tickaria e tool_calls zeraria em silencio. "indeterminate" nao
+  # rebaixa: errar para "manual" com o hook ativo conta em DOBRO.
+  _tm_dis=$(_gh_disabled_state "$_pap")
+  if [ "${_tm_dis%%	*}" = disabled ]; then
+    printf 'manual\n'
+    return 0
+  fi
+
   # Provido pelo PLUGIN: o hook JA ticka. Devolver "manual" aqui faria o
   # orquestrador tickar tambem, e `state-ondas.sh end` soma as duas fontes
   # (ticks manuais + linhas do sidecar) => tool_calls em DOBRO. Este ramo vem
@@ -704,13 +870,14 @@ _gh_cmd_tick_mode() {
 
 # ---------- dispatch ----------
 
-[ "$#" -gt 0 ] || _gh_die_usage "subcomando obrigatorio: check|tick-mode"
+[ "$#" -gt 0 ] || _gh_die_usage "subcomando obrigatorio: check|tick-mode|hooks-disabled"
 
 _gh_sub=$1
 shift
 case "$_gh_sub" in
-  check)     _gh_cmd_check "$@" ;;
-  tick-mode) _gh_cmd_tick_mode "$@" ;;
+  check)          _gh_cmd_check "$@" ;;
+  tick-mode)      _gh_cmd_tick_mode "$@" ;;
+  hooks-disabled) _gh_cmd_hooks_disabled "$@" ;;
   -h|--help)
     cat >&2 <<'HELP'
 guard-hooks-status.sh — hooks 00c provisionados no projeto-alvo? (READ-ONLY)
@@ -719,6 +886,7 @@ USO:
   guard-hooks-status.sh check     --projeto-alvo-path PATH [--quiet]
                                    [--include-loose-usage] [--verify-registration]
   guard-hooks-status.sh tick-mode --projeto-alvo-path PATH
+  guard-hooks-status.sh hooks-disabled --projeto-alvo-path PATH
 
 check     TSV <hook>\t<present|missing>\t<registered|unregistered>\t<current|stale|unknown>;
           exit 0 se os 3 ativos E atuais, 1 caso contrario.
@@ -732,7 +900,12 @@ check     TSV <hook>\t<present|missing>\t<registered|unregistered>\t<current|sta
           Invoque cada flag SEPARADA da chamada baseline (nunca combinadas).
 tick-mode "hook" ou "manual" — o orquestrador so ticka na mao em "manual".
           "manual" tambem quando a copia do hook e cega a backend (pre
-          hooks-db-parity) e o projeto ja usa state.db.
+          hooks-db-parity) e o projeto ja usa state.db, e quando
+          disableAllHooks=true desliga todos os hooks.
+hooks-disabled
+          "<disabled|enabled|indeterminate>\t<fonte>" — disableAllHooks
+          desliga os hooks? fonte: local|user|project|user,project|-.
+          check sai 1 (ATENCAO em stderr) quando disabled (issue #303).
 
 Remediacao quando faltam ou estao stale:
   cstk hooks install --project-path PATH

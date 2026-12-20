@@ -448,6 +448,35 @@ SDHVR
   return 0
 }
 
+# _setup_detect_hooks_disabled PROJECT_PATH (issue #303)
+#
+# Consulta `guard-hooks-status.sh hooks-disabled` (a MESMA regra que o
+# `check` e o `tick-mode` usam — nada reimplementado aqui). Preenche:
+#   _SU_HOOKS_DISABLED_STATE   disabled|enabled|indeterminate|unknown
+#   _SU_HOOKS_DISABLED_FILES   caminhos das camadas que decidem (texto)
+# `unknown` = script ausente, runtime anterior ao subcomando (exit 2) ou
+# saida fora do contrato: o wizard segue o fluxo antigo, sem inventar
+# veredito. 100% read-only.
+_setup_detect_hooks_disabled() {
+  _sdd_pap=$1
+  _SU_HOOKS_DISABLED_STATE="unknown"
+  _SU_HOOKS_DISABLED_FILES=""
+  _sdd_script=$(_setup_hooks_status_script_path) || return 0
+  _sdd_out=$(sh "$_sdd_script" hooks-disabled --projeto-alvo-path "$_sdd_pap" 2>/dev/null) || return 0
+  _sdd_line=$(printf '%s\n' "$_sdd_out" | sed -n '1p')
+  _sdd_state=${_sdd_line%%	*}
+  _sdd_src=${_sdd_line#*	}
+  case "$_sdd_state" in
+    disabled|enabled|indeterminate) ;;
+    *) return 0 ;;
+  esac
+  _SU_HOOKS_DISABLED_STATE=$_sdd_state
+  case ",$_sdd_src," in *,local,*) _SU_HOOKS_DISABLED_FILES="$_sdd_pap/.claude/settings.local.json" ;; esac
+  case ",$_sdd_src," in *,user,*) _SU_HOOKS_DISABLED_FILES="${_SU_HOOKS_DISABLED_FILES:+$_SU_HOOKS_DISABLED_FILES, }${HOME:-~}/.claude/settings.json" ;; esac
+  case ",$_sdd_src," in *,project,*) _SU_HOOKS_DISABLED_FILES="${_SU_HOOKS_DISABLED_FILES:+$_SU_HOOKS_DISABLED_FILES, }$_sdd_pap/.claude/settings.json" ;; esac
+  return 0
+}
+
 # _setup_classify_hooks_install_stderr STDERR_TEXT ->
 # merged|paste-instructed|hooks-only|not-applicable|error|unknown
 #
@@ -502,6 +531,26 @@ _setup_run_hooks_area() {
   _srh_pap=$1
   _srh_mode=$2
   _srh_dry=$3
+
+  # disableAllHooks (issue #303) ANTES do dedup do plugin: a chave desliga
+  # tambem os hooks do plugin, entao "plugin vence => ja configurado" seria
+  # falso. E antes da deteccao classica: o `check` sai 1 nesse caso, que o
+  # fluxo antigo lia como "hooks ausentes" e oferecia `hooks install` — que
+  # nao religa nada (ciclo de remediacao). Zero chamada de aplicacao.
+  _setup_detect_hooks_disabled "$_srh_pap"
+  case "$_SU_HOOKS_DISABLED_STATE" in
+    disabled)
+      _SU_HOOKS_OUTCOME="failed"
+      _SU_HOOKS_OUTCOME_REASON="disableAllHooks=true em $_SU_HOOKS_DISABLED_FILES — o Claude Code nao executa nenhum hook (nem os do plugin); instalar os hooks nao muda isso"
+      log_error "setup: [hooks] $_SU_HOOKS_OUTCOME_REASON"
+      log_error "setup: [hooks] remediacao: remova a chave (ou troque por false) nesse(s) arquivo(s), ou ponha \"disableAllHooks\": false em $_srh_pap/.claude/settings.local.json (a camada local vence as demais)."
+      log_error "setup: [hooks] nenhuma chamada de aplicacao sera feita."
+      return 0
+      ;;
+    indeterminate)
+      log_warn "setup: [hooks] nao foi possivel ler disableAllHooks em $_SU_HOOKS_DISABLED_FILES (JSON invalido ou valor nao-booleano) — se a chave estiver ligada, nenhum hook roda."
+      ;;
+  esac
 
   # Dedup plugin-vence (FR-005, contracts/cli-plugin-awareness.md §cstk
   # setup) — MESMA regra de tres condicoes de hooks_main install (cli/lib/

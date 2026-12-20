@@ -1111,5 +1111,211 @@ scenario_local_verify_registration_divergent_no_local_reprova() {
   return 0
 }
 
+# ==== issue #303: disableAllHooks desliga TODOS os hooks ====
+# Hooks provisionados + chave ligada = guarda de Bash inerte e tool_calls=0
+# com `check` verde. Regra MEDIDA no Claude Code 2.1.353 (claude -p real):
+# chave no settings.local.json vence; sem ela, desligado se usuario OU
+# projeto tiver `true` (usuario false NAO religa projeto true, e vice-versa).
+
+# _ghs_home HOME ARGS... -> invoca o SCRIPT com HOME de fixture (camada do
+# usuario), neutro quanto a plugin.
+_ghs_home() {
+  _gh_home=$1
+  shift
+  capture env HOME="$_gh_home" CLAUDE_PLUGIN_ROOT='' CSTK_PLUGIN_HOOKS_JSON='' \
+    CSTK_HOOKS_CATALOG_DIR="${CSTK_HOOKS_CATALOG_DIR:-}" \
+    CSTK_OTEL_ENDPOINT='' \
+    sh "$SCRIPT" "$@"
+}
+
+# _set_disable FILE VALUE -> grava disableAllHooks=VALUE (JSON cru) no
+# arquivo, preservando o resto quando ele ja existe.
+_set_disable() {
+  mkdir -p "$(dirname "$1")"
+  if [ -f "$1" ]; then
+    sed '1s/^{/{"disableAllHooks":'"$2"',/' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+  else
+    printf '{"disableAllHooks":%s}\n' "$2" > "$1"
+  fi
+}
+
+# _dis_case NAME USER PROJ LOCAL -> projeto provisionado + HOME proprio com as
+# 3 camadas (`-` = sem chave). Deixa $_p e $_h.
+_dis_case() {
+  _p=$(_mkproj "proj-dis-$1")
+  _fully_provisioned "$_p"
+  _h="$TMPDIR_TEST/home-dis-$1"
+  mkdir -p "$_h"
+  [ "$2" = - ] || _set_disable "$_h/.claude/settings.json" "$2"
+  [ "$3" = - ] || _set_disable "$_p/.claude/settings.json" "$3"
+  [ "$4" = - ] || _set_disable "$_p/.claude/settings.local.json" "$4"
+}
+
+# Matriz medida, via jq (caminho normal).
+scenario_hooks_disabled_matriz_medida() {
+  for _c in \
+    'nada - - - enabled' \
+    'proj-true - true - disabled' \
+    'local-true - - true disabled' \
+    'proj-true-local-false - true false enabled' \
+    'user-true true - - disabled' \
+    'user-true-proj-false true false - disabled' \
+    'user-true-local-false true - false enabled' \
+    'user-false-proj-true false true - disabled' \
+    'user-false false - - enabled'
+  do
+    # shellcheck disable=SC2086
+    set -- $_c
+    _dis_case "$1" "$2" "$3" "$4"
+    _ghs_home "$_h" hooks-disabled --projeto-alvo-path "$_p"
+    [ "$_CAPTURED_EXIT" = 0 ] || { _fail "$1" "exit esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+    [ "${_CAPTURED_STDOUT%%	*}" = "$5" ] \
+      || { _fail "$1" "esperado '$5', obtido '$_CAPTURED_STDOUT'"; return 1; }
+  done
+  return 0
+}
+
+# Mesma matriz SEM jq no PATH (o script nao exige jq): leitura textual.
+scenario_hooks_disabled_matriz_sem_jq() {
+  _bin="$TMPDIR_TEST/bin-sem-jq"
+  mkdir -p "$_bin"
+  for _c in sh grep dirname cmp cat; do
+    _src=$(command -v "$_c" 2>/dev/null) || continue
+    ln -sf "$_src" "$_bin/$_c"
+  done
+  [ ! -e "$_bin/jq" ] || { _fail "shim" "jq nao pode estar no shim"; return 1; }
+  for _c in \
+    'nj-nada - - - enabled' \
+    'nj-proj-true - true - disabled' \
+    'nj-proj-true-local-false - true false enabled' \
+    'nj-user-true-proj-false true false - disabled' \
+    'nj-user-false-proj-true false true - disabled' \
+    'nj-proj-string - "\"yes\"" - indeterminate'
+  do
+    # shellcheck disable=SC2086
+    set -- $_c
+    _dis_case "$1" "$2" "$(printf '%s' "$3" | sed 's/^"\(.*\)"$/\1/')" "$4"
+    capture env -i HOME="$_h" PATH="$_bin" sh "$SCRIPT" hooks-disabled --projeto-alvo-path "$_p"
+    [ "${_CAPTURED_STDOUT%%	*}" = "$5" ] \
+      || { _fail "$1" "esperado '$5' sem jq, obtido '$_CAPTURED_STDOUT' (stderr: $_CAPTURED_STDERR)"; return 1; }
+  done
+  return 0
+}
+
+scenario_hooks_disabled_fonte_e_uso() {
+  _dis_case fonte true true -
+  _ghs_home "$_h" hooks-disabled --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = "disabled	user,project" ] \
+    || { _fail "fonte" "esperado 'disabled<TAB>user,project', obtido '$_CAPTURED_STDOUT'"; return 1; }
+  _ghs_home "$_h" hooks-disabled
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "uso" "sem --projeto-alvo-path: exit 2 esperado, obtido $_CAPTURED_EXIT"; return 1; }
+  return 0
+}
+
+scenario_check_disabled_projeto_exit1_tsv_intacto() {
+  _dis_case chk-proj - true -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1 (hooks desligados), obtido $_CAPTURED_EXIT"; return 1; }
+  for _hk in $_HOOKS; do
+    printf '%s\n' "$_CAPTURED_STDOUT" | grep -q "^$_hk	present	registered	current$" \
+      || { _fail "TSV" "TSV nao pode mudar: $_CAPTURED_STDOUT"; return 1; }
+  done
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q "ATENCAO: disableAllHooks=true em $_p/.claude/settings.json" \
+    || { _fail "stderr" "esperado ATENCAO citando o settings.json do projeto: $_CAPTURED_STDERR"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q 'cstk hooks install' \
+    && { _fail "stderr" "nao pode mandar reinstalar (nao religa nada): $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+scenario_check_disabled_usuario_exit1() {
+  _dis_case chk-user true - -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q "disableAllHooks=true em $_h/.claude/settings.json" \
+    || { _fail "stderr" "esperado o arquivo do usuario: $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+# A regra da issue original (local > usuario > projeto) daria "ativo" aqui.
+scenario_check_disabled_usuario_false_nao_religa_projeto() {
+  _dis_case chk-ufalse false true -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 1 ] \
+    || { _fail "exit" "usuario false + projeto true: hooks desligados (medido), exit 1 esperado, obtido $_CAPTURED_EXIT"; return 1; }
+  return 0
+}
+
+scenario_check_disabled_local_false_religa() {
+  _dis_case chk-lfalse true true false
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "local false religa: exit 0 esperado, obtido $_CAPTURED_EXIT"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q 'disableAllHooks' \
+    && { _fail "stderr" "nada a avisar com local false: $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+scenario_check_sem_chave_saida_identica() {
+  # stderr comparado com o caminho do projeto normalizado: o aviso de
+  # escopo da sessao (issue #189) depende do ambiente e aparece nos dois.
+  _dis_case chk-nada - - -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  _out_a=$_CAPTURED_STDOUT
+  _err_a=$(printf '%s\n' "$_CAPTURED_STDERR" | sed "s|$_p|PAP|g")
+  _dis_case chk-false false false -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "chave false: exit 0 esperado, obtido $_CAPTURED_EXIT"; return 1; }
+  [ "$_CAPTURED_STDOUT" = "$_out_a" ] || { _fail "stdout" "stdout mudou"; return 1; }
+  _err_b=$(printf '%s\n' "$_CAPTURED_STDERR" | sed "s|$_p|PAP|g")
+  [ "$_err_a" = "$_err_b" ] \
+    || { _fail "stderr" "stderr mudou com a chave false: '$_err_a' / '$_err_b'"; return 1; }
+  printf '%s\n' "$_err_b" | grep -q 'disableAllHooks' \
+    && { _fail "stderr" "nada a avisar com a chave false: $_err_b"; return 1; }
+  return 0
+}
+
+scenario_check_disabled_quiet_exit1_sem_stderr() {
+  _dis_case chk-quiet - true -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p" --quiet
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT"; return 1; }
+  [ -z "$_CAPTURED_STDERR" ] || { _fail "stderr" "--quiet: stderr vazio esperado: $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+scenario_check_disabled_indeterminado_avisa_sem_mudar_exit() {
+  _dis_case chk-indet - '"sim"' -
+  _ghs_home "$_h" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "indeterminado nao muda exit, obtido $_CAPTURED_EXIT"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q 'AVISO: nao foi possivel ler disableAllHooks' \
+    || { _fail "stderr" "esperado AVISO: $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
+scenario_tick_mode_disabled_devolve_manual() {
+  _dis_case tick-user true - -
+  _ghs_home "$_h" tick-mode --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = manual ] || { _fail "tick-mode" "esperado manual, obtido '$_CAPTURED_STDOUT'"; return 1; }
+  _dis_case tick-lfalse true - false
+  _ghs_home "$_h" tick-mode --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = hook ] || { _fail "tick-mode" "local false religa: esperado hook, obtido '$_CAPTURED_STDOUT'"; return 1; }
+  return 0
+}
+
+# A chave desliga tambem o hook do PLUGIN: o teste vem antes do ramo plugin.
+scenario_tick_mode_disabled_vence_plugin() {
+  _p=$(_mkproj proj-dis-plugin)
+  _set_disable "$_p/.claude/settings.json" true
+  _pj=$(_fake_plugin_hooks_json posttooluse-tool-call-tick.sh)
+  _ghs_plugin "$_pj" tick-mode --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_STDOUT" = manual ] \
+    || { _fail "tick-mode" "plugin + disableAllHooks: esperado manual, obtido '$_CAPTURED_STDOUT'"; return 1; }
+  # shellcheck disable=SC2086
+  _pj=$(_fake_plugin_hooks_json $_HOOKS)
+  _ghs_plugin "$_pj" check --projeto-alvo-path "$_p"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "check" "plugin + chave: exit 1 esperado, obtido $_CAPTURED_EXIT"; return 1; }
+  printf '%s\n' "$_CAPTURED_STDERR" | grep -q 'ativos, nada a provisionar' \
+    && { _fail "stderr" "nao pode dizer 'ativos' com a chave ligada: $_CAPTURED_STDERR"; return 1; }
+  return 0
+}
+
 run_all_scenarios
 exit $?
