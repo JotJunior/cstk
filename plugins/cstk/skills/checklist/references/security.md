@@ -46,6 +46,7 @@ Items exemplo para checklist de qualidade de requisitos de seguranca.
 
 - O modelo de ameacas esta documentado e requisitos alinhados a ele? [Traceability]
 - Vetores de ataque conhecidos para o dominio foram considerados? [Cobertura]
+- Versao do runtime (Node.js, Python, JVM) de producao fixada, com processo de atualizacao e reinicio dos processos apos aviso de seguranca do fornecedor especificado? [Completude]
 
 ## Compliance
 

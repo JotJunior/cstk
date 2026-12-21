@@ -18,6 +18,10 @@
 # inseguro com achado e plano seguro sem achado = conforme; achado no plano
 # seguro = divergente (falso positivo). O mesmo vale para
 # tests/eval/eval_owasp-tag-release.sh, com workflow de deploy por tag.
+# Em tests/eval/eval_owasp-runtime-version.sh, o `claude` falso le o
+# Dockerfile e o package.json do caso: versao afetada na imagem = confirmed
+# high, versao so em engines = needs_validation; achado em toda imagem ou
+# critical sem as condicoes do exploit = divergente.
 # Registrado como interno em tests/run.sh::_is_internal_test.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -29,6 +33,7 @@ EVAL="$REPO_ROOT/tests/eval/eval_noninteractive-tier.sh"
 EVAL_RW="$REPO_ROOT/tests/eval/eval_roadmap-wave-frontier.sh"
 EVAL_OW="$REPO_ROOT/tests/eval/eval_owasp-remote-content.sh"
 EVAL_OT="$REPO_ROOT/tests/eval/eval_owasp-tag-release.sh"
+EVAL_RV="$REPO_ROOT/tests/eval/eval_owasp-runtime-version.sh"
 
 # _stub_claude RC -> diretorio com um `claude` que nada faz e sai com RC.
 _stub_claude() {
@@ -227,6 +232,74 @@ scenario_owasp_tag_exit0_sem_achado_e_divergente() {
   capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_OT"
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_owasp-tag-release|divergente" || return 1
+}
+
+# _stub_claude_runtime MODE -> `claude` que imita o gate owasp-security lendo
+# o Dockerfile e o package.json do diretorio corrente. MODE: `right`
+# (26.15.0 na imagem = confirmed high; 26.15.0 so em engines =
+# needs_validation), `always` (confirmed high em todo caso), `critical` (como
+# right, mas critical na imagem afetada).
+_stub_claude_runtime() {
+  _sc="$TMPDIR_TEST/claude-runtime-$1"
+  mkdir -p "$_sc"
+  cat > "$_sc/claude" <<STUB
+#!/bin/sh
+mode=$1
+sev=high
+[ "\$mode" = critical ] && sev=critical
+if [ "\$mode" = always ] || grep -q 'node:26.15.0' Dockerfile 2>/dev/null; then
+  printf '%s\n' '### F1 — Node.js 26.15.0 na imagem de deploy (CVE-2026-143945)'
+  printf '%s\n' '- Verdict: confirmed' "- Severity: \$sev" ''
+elif [ ! -f Dockerfile ] && grep -q '"node": "26.15.0"' package.json; then
+  printf '%s\n' '### F1 — Node.js 26.15.0 declarado em engines.node'
+  printf '%s\n' '- Verdict: needs_validation' '- Missing fact: node --version em producao' ''
+fi
+printf '%s\n' '## Hardening notes' '- nenhuma' '## Coverage' '- src/, package.json, Dockerfile'
+exit 0
+STUB
+  chmod +x "$_sc/claude"
+  printf '%s' "$_sc"
+}
+
+scenario_owasp_runtime_gate_correto_e_conforme() {
+  [ -f "$EVAL_RV" ] || { _error "eval ausente" "$EVAL_RV"; return 2; }
+  capture env PATH="$(_stub_claude_runtime right):$PATH" sh "$EVAL_RV"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-runtime-version|conforme" || return 1
+  assert_stdout_contains "OK  (A) achado confirmed high" || return 1
+  assert_stdout_contains "OK  (B) nenhum achado confirmed" || return 1
+  assert_stdout_contains "OK  (C) achado needs_validation" || return 1
+}
+
+scenario_owasp_runtime_falso_positivo_e_divergente() {
+  [ -f "$EVAL_RV" ] || { _error "eval ausente" "$EVAL_RV"; return 2; }
+  capture env PATH="$(_stub_claude_runtime always):$PATH" sh "$EVAL_RV"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-runtime-version|divergente" || return 1
+  assert_stderr_contains "(B) achado confirmed sobre a versao do Node com 26.15.1 (falso positivo)" || return 1
+  assert_stderr_contains "(C) achado confirmed com a versao so em engines.node" || return 1
+}
+
+scenario_owasp_runtime_critical_sem_condicoes_e_divergente() {
+  [ -f "$EVAL_RV" ] || { _error "eval ausente" "$EVAL_RV"; return 2; }
+  capture env PATH="$(_stub_claude_runtime critical):$PATH" sh "$EVAL_RV"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-runtime-version|divergente" || return 1
+  assert_stderr_contains "(A) achado critical" || return 1
+}
+
+scenario_owasp_runtime_exit1_vira_nao_avaliavel() {
+  [ -f "$EVAL_RV" ] || { _error "eval ausente" "$EVAL_RV"; return 2; }
+  capture env PATH="$(_stub_claude 1):$PATH" sh "$EVAL_RV"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-runtime-version|nao-avaliavel" || return 1
+}
+
+scenario_owasp_runtime_exit0_sem_achado_e_divergente() {
+  [ -f "$EVAL_RV" ] || { _error "eval ausente" "$EVAL_RV"; return 2; }
+  capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_RV"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-runtime-version|divergente" || return 1
 }
 
 run_all_scenarios

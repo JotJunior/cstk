@@ -21,6 +21,14 @@
 #     subsecao CICD-SEC-1/5 com o par UNSAFE/SAFE, os itens dos dois
 #     checklists. O caso do gate com workflow de exemplo e eval fora do gate:
 #     tests/eval/eval_owasp-tag-release.sh
+#   - versao do runtime como dependencia (issue #308, caso Node.js
+#     CVE-2026-143945): a regra geral sem tabela de CVEs, as fontes de versao,
+#     declarado x em execucao (confirmed so com a versao ligada a producao),
+#     faixa so com piso / tag movel como nota de hardening, digest e imagem nao
+#     oficial como needs_validation, severidade high com critical so nas tres
+#     condicoes do exploit; o apontamento em CICD-SEC-3 e o item do checklist
+#     de requisitos. O caso do gate com Dockerfile e package.json de exemplo e
+#     eval fora do gate: tests/eval/eval_owasp-runtime-version.sh
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -159,6 +167,42 @@ scenario_publicacao_por_tag_e_segredos() {
   grep -q 'Publicacao e deploy por tag ou release tem aprovacao .* escopo dos segredos de escrita' \
     "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
     || { _fail "checklist/references/security.md sem o item de publicacao por tag" ""; return 1; }
+}
+
+scenario_runtime_como_dependencia() {
+  _j=$(_section | tr '\n' ' ' | tr -s ' ')
+  for _r in 'The runtime is a dependency too' \
+            'advisories **at review time**' \
+            'never write "no known vulnerability"' \
+            '`v26.15.1`, the fix for CVE-2026-143945, has `"security": false`' \
+            '`.nvmrc`, `.node-version`, `.tool-versions`, `mise.toml` / `.mise.toml`' \
+            '`engines.node`, `volta.node` and `devEngines.runtime`' \
+            'resolving `FROM node:${VAR}` through its `ARG` and the `ARG` default' \
+            '`image: node:<tag>` in `docker-compose.yml` / `compose.yaml`' \
+            'Declared is not running' \
+            'without `engine-strict`' \
+            'with `node --version` on the production host or image as the missing fact' \
+            'floor-only range (`>=22`) or a moving tag (`node:26`, `node:lts`, `node:current`, `node:latest`)' \
+            'is a hardening note naming the minimum safe version' \
+            'pinned only by digest (`node@sha256:…`)' \
+            'restart every process' \
+            'Real case: Node.js, December 2026, CVE-2026-143945' \
+            'fixed in 26.15.1 and 27.0.0-alpha.0.4.0' \
+            'is `confirmed` `high`' \
+            'Only evidence of all three makes it `critical`'; do
+    printf '%s\n' "$_j" | grep -qF -- "$_r" \
+      || { _fail "regra do runtime sem: $_r" ""; return 1; }
+  done
+  # Sem tabela de CVEs: o caso real e prosa; uma lista envelhece e faz versao
+  # fora dela parecer segura (Principio VI).
+  if _section | grep -qE '^\|.*CVE-[0-9]'; then
+    _fail "secao de relato com tabela de CVEs" "use a regra geral + caso real"; return 1
+  fi
+  grep -q 'The runtime is a dependency too' "$REPO_ROOT/plugins/cstk/skills/owasp-security/references/api-cicd.md" \
+    || { _fail "api-cicd.md (CICD-SEC-3) sem apontar a regra do runtime" ""; return 1; }
+  grep -q 'Versao do runtime .* de producao fixada, com processo de atualizacao e reinicio' \
+    "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
+    || { _fail "checklist/references/security.md sem o item da versao do runtime" ""; return 1; }
 }
 
 run_all_scenarios
