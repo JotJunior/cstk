@@ -14,6 +14,7 @@
 #                            [--feature SHORT [--description TEXT] ...]
 #                            [--roadmap PATH] [--coordinator-name NAME]
 #                            [--tmux-target PANE_ID] [--reopen]
+#                            [--resume [--answer TEXT]]
 #   parallel-launch.sh check-tmux
 #   parallel-launch.sh resolve-tmux-pane
 #   parallel-launch.sh resolve-offer --source <operator|absent>
@@ -52,7 +53,11 @@
 # Claude Code). O prompt da filha e `/feature-00c "<DESCRICAO>" <SHORT>` —
 # formato REAL do command (feature-00c.md:113-115), com o short-name
 # POSICIONAL pinando a feature — ou, com `--reopen` (issue #245),
-# `/feature-00c --reopen <SHORT> "<INCREMENTO>"`.
+# `/feature-00c --reopen <SHORT> "<INCREMENTO>"`, ou, com `--resume`
+# (issue #312), `/feature-00c-resume <SHORT> [--resposta-bloqueio "<TEXTO>"]`
+# — relancamento de filha que ja tem worktree e state, com o MESMO prefixo
+# de telemetria. Antes dele a coordenadora montava essa linha a mao e a
+# filha subia sem exporter (18 ondas sem medicao no caso real).
 # INALTERADO por este script: cli/lib/session.sh.
 #
 # --coordinator-name NAME: validado por allowlist
@@ -100,6 +105,7 @@ Uso: parallel-launch.sh emit --repo PATH --feature SHORT [--description TEXT]
                               [--feature SHORT [--description TEXT] ...]
                               [--roadmap PATH] [--coordinator-name NAME]
                               [--tmux-target PANE_ID] [--reopen]
+                              [--resume [--answer TEXT]]
      parallel-launch.sh check-tmux
      parallel-launch.sh resolve-tmux-pane
      parallel-launch.sh resolve-offer --source <operator|absent>
@@ -159,6 +165,26 @@ Opcoes de `emit`:
                            <PATH>/.claude/feature-00c-state/<SHORT>/ nao
                            tem state preservado (a filha recusaria no 6.a;
                            `cstk session start` restaura de la).
+  --resume                Modo RETOMADA (issue #312), vale para todos os
+                           --feature desta invocacao: relanca uma filha que
+                           JA tem worktree e state. Imprime so a linha de
+                           lancamento (sem `cstk session start`) com o
+                           prompt `/feature-00c-resume <SHORT>
+                           [--resposta-bloqueio "<TEXTO>"]` e o mesmo
+                           prefixo env de telemetria. Exige
+                           <WORKTREE>/.claude/feature-00c-state/<SHORT>/
+                           com state.json ou state.db; faltando para algum
+                           --feature, exit 2 antes de imprimir qualquer
+                           linha. Nao combina com --reopen nem com
+                           --description. Encerre antes o pane da sessao
+                           anterior da filha (`tmux kill-pane -t <pane>`):
+                           duas sessoes no mesmo state disputam o lock.
+  --answer TEXT           So com --resume: resposta ao bloqueio pendente
+                           da feature imediatamente anterior, passada como
+                           --resposta-bloqueio. Sanitizada como a descricao
+                           (sem aspas nem metacaractere; aviso em stderr se
+                           o texto mudou). Sem corte: acima de 4000 bytes,
+                           exit 2.
 
 Guarda anti-duplicidade (FR-011): `emit` recomputa `git -C PATH worktree
 list --porcelain` sobre --repo IMEDIATAMENTE antes de compor (janela
@@ -167,6 +193,7 @@ que ja tenha worktree ativa, registrando outcome=blocked-duplicate. Isso e
 a SEGUNDA camada — a primeira e `roadmap-frontier.sh --exclude-active-from-repo`
 (contract roadmap-frontier.md §5), que filtra ANTES da interacao com o
 operador. Ausencia de git ou repo sem worktrees => nenhuma exclusao.
+Com --resume a guarda nao se aplica: a worktree ativa e pre-requisito.
 
 `check-tmux`: exit 0 se `tmux` esta disponivel no PATH; exit 3 se ausente.
 Nunca aguarda, nunca falha em silencio.
@@ -558,6 +585,22 @@ _pl_has_preserved_state() {
   return 1
 }
 
+# ==== Modo retomada (issue #312) ====
+#
+# Teto da resposta ao bloqueio, em BYTES. Sem corte (como no --reopen): uma
+# resposta cortada muda a decisao que a filha aplica sem ninguem perceber.
+# O teto so evita um comando tmux desmedido; o caso real que motivou o modo
+# tinha ~1,5 KB.
+_PL_ANSWER_MAX=4000
+
+# _pl_has_resumable_state WORKTREE SHORT -> exit 0 se a worktree tem o state
+# que /feature-00c-resume procura (passo 2: state.json ou state.db na raiz
+# de .claude/feature-00c-state/<SHORT>/).
+_pl_has_resumable_state() {
+  _pl_hrs_sd="$1/.claude/feature-00c-state/$2"
+  [ -f "$_pl_hrs_sd/state.json" ] || [ -f "$_pl_hrs_sd/state.db" ]
+}
+
 # _pl_flush_pending: fecha o par (--feature, --description) corrente na
 # lista `_pl_features`, uma entrada por linha no formato
 # `SHORT<TAB>DESC_BRUTA`. O TAB e separador seguro porque a descricao so
@@ -662,11 +705,25 @@ _pl_cmd_emit() {
   _pl_pending_short=""
   _pl_pending_desc=""
   _pl_reopen=0
+  _pl_resume=0
+  _pl_saw_description=0
+  _pl_saw_answer=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --reopen)
         _pl_reopen=1; shift ;;
+      --resume)
+        _pl_resume=1; shift ;;
+      --answer)
+        [ $# -ge 2 ] || { printf '%s: --answer exige valor\n' "$_PL_NAME" >&2; exit 2; }
+        [ -n "$_pl_pending_short" ] || {
+          printf '%s: --answer exige um --feature imediatamente antes\n' "$_PL_NAME" >&2
+          exit 2
+        }
+        _pl_pending_desc=$2
+        _pl_saw_answer=1
+        shift 2 ;;
       --repo)
         [ $# -ge 2 ] || { printf '%s: --repo exige valor\n' "$_PL_NAME" >&2; exit 2; }
         _pl_repo=$2; shift 2 ;;
@@ -684,6 +741,7 @@ _pl_cmd_emit() {
           exit 2
         }
         _pl_pending_desc=$2
+        _pl_saw_description=1
         shift 2 ;;
       --roadmap)
         [ $# -ge 2 ] || { printf '%s: --roadmap exige valor\n' "$_PL_NAME" >&2; exit 2; }
@@ -704,6 +762,21 @@ _pl_cmd_emit() {
 
   [ -n "$_pl_repo" ] || { printf '%s: --repo obrigatorio\n' "$_PL_NAME" >&2; exit 2; }
   [ "$_pl_n_features" -ge 1 ] || { printf '%s: pelo menos um --feature obrigatorio\n' "$_PL_NAME" >&2; exit 2; }
+
+  # Combinacoes de modo (issue #312). --answer e --description dividem o
+  # mesmo slot por feature; o modo decide qual dos dois vale.
+  if [ "$_pl_resume" = 1 ] && [ "$_pl_reopen" = 1 ]; then
+    printf '%s: --resume e --reopen sao modos excludentes\n' "$_PL_NAME" >&2
+    exit 2
+  fi
+  if [ "$_pl_resume" = 1 ] && [ "$_pl_saw_description" = 1 ]; then
+    printf '%s: --resume nao aceita --description (a filha retoma a feature que ja tem); para responder um bloqueio use --answer\n' "$_PL_NAME" >&2
+    exit 2
+  fi
+  if [ "$_pl_resume" = 0 ] && [ "$_pl_saw_answer" = 1 ]; then
+    printf '%s: --answer so vale com --resume\n' "$_PL_NAME" >&2
+    exit 2
+  fi
 
   # Modo reabertura (issue #245): valida TODOS os incrementos ANTES de
   # imprimir qualquer comando — o chamador executa o que sai em stdout, e
@@ -728,6 +801,59 @@ _pl_cmd_emit() {
         printf '%s: --reopen: incremento de %s tem %s caracteres (apos sanitizar); o limite de /feature-00c --reopen e %s — resuma, nao ha corte automatico\n' \
           "$_PL_NAME" "$_pl_rv_short" "$_pl_rv_len" "$_PL_REOPEN_DESC_MAX" >&2
         exit 2
+      fi
+    done
+    unset IFS
+  fi
+
+  # Modo retomada (issue #312): valida TODAS as filhas ANTES de imprimir
+  # qualquer comando, pela mesma razao do --reopen. A worktree e derivada
+  # como no loop abaixo (dirname/basename sao sintaticos).
+  if [ "$_pl_resume" = 1 ]; then
+    _pl_rs_parent=$(dirname -- "$_pl_repo")
+    _pl_rs_name=$(basename -- "$_pl_repo")
+    IFS='
+'
+    for _pl_rs_entry in $_pl_features; do
+      unset IFS
+      [ -n "$_pl_rs_entry" ] || continue
+      _pl_rs_short=${_pl_rs_entry%%"$_PL_TAB"*}
+      _pl_rs_raw=${_pl_rs_entry#*"$_PL_TAB"}
+      [ "$_pl_rs_raw" != "$_pl_rs_entry" ] || _pl_rs_raw=""
+      # Short invalido: mesma mensagem e mesmo registro do loop, mas aqui,
+      # antes de qualquer linha impressa.
+      if ! _pl_valid_short "$_pl_rs_short"; then
+        printf '%s: --feature invalido (esperado ^[a-z][a-z0-9-]*$, <=64 chars): %s\n' \
+          "$_PL_NAME" "$_pl_rs_short" >&2
+        _pl_write_log "$_pl_repo" "$_pl_rs_short" "$_pl_rs_name" "" \
+          "blocked-invalid-feature" "" || :
+        exit 2
+      fi
+      _pl_rs_wt="$_pl_rs_parent/$_pl_rs_name-$_pl_rs_short"
+      if ! _pl_has_resumable_state "$_pl_rs_wt" "$_pl_rs_short"; then
+        printf '%s: --resume: %s/.claude/feature-00c-state/%s/ sem state.json nem state.db — nao ha o que retomar (worktree ausente? recrie com `cstk session start %s`, que restaura o state preservado)\n' \
+          "$_PL_NAME" "$_pl_rs_wt" "$_pl_rs_short" "$_pl_rs_short" >&2
+        exit 2
+      fi
+      [ -n "$_pl_rs_raw" ] || continue
+      _pl_rs_ans=$(_pl_sanitize_desc "$_pl_rs_raw")
+      if [ -z "$_pl_rs_ans" ]; then
+        printf '%s: --resume: --answer de %s ficou vazio depois de sanitizado\n' \
+          "$_PL_NAME" "$_pl_rs_short" >&2
+        exit 2
+      fi
+      _pl_rs_len=$(_pl_desc_len "$_pl_rs_ans")
+      if [ "$_pl_rs_len" -gt "$_PL_ANSWER_MAX" ]; then
+        printf '%s: --resume: --answer de %s tem %s bytes (apos sanitizar); o limite e %s — resuma, nao ha corte automatico\n' \
+          "$_PL_NAME" "$_pl_rs_short" "$_pl_rs_len" "$_PL_ANSWER_MAX" >&2
+        exit 2
+      fi
+      # Compara com o bruto achatado (quebras de linha e espacos repetidos
+      # viram um espaco) para so avisar quando um caractere SUMIU.
+      _pl_rs_flat=$(printf '%s' "$_pl_rs_raw" | tr '\n\r\t' '   ' | tr -s ' ' | sed 's/^ *//; s/ *$//')
+      if [ "$_pl_rs_flat" != "$_pl_rs_ans" ]; then
+        printf '%s: --resume: --answer de %s perdeu aspas ou metacaracteres de shell na sanitizacao — confira o texto na linha emitida antes de executar\n' \
+          "$_PL_NAME" "$_pl_rs_short" >&2
       fi
     done
     unset IFS
@@ -815,7 +941,7 @@ _pl_cmd_emit() {
     _pl_worktree="$_pl_parent/$_pl_repo_name-$_pl_short"
     _pl_child="cstk-feature/$_pl_short"
 
-    if _pl_is_duplicate "$_pl_short"; then
+    if [ "$_pl_resume" = 0 ] && _pl_is_duplicate "$_pl_short"; then
       printf '%s: %s ja tem worktree ativa em %s — lancamento bloqueado (guarda anti-duplicidade)\n' \
         "$_PL_NAME" "$_pl_short" "$_pl_repo" >&2
       _pl_write_log "$_pl_repo" "$_pl_short" "$_pl_repo_name" "$_pl_worktree" \
@@ -842,7 +968,18 @@ _pl_cmd_emit() {
     # Envelope em aspas SIMPLES para caber as aspas duplas da descricao;
     # seguro porque _pl_sanitize_desc remove aspa simples, aspa dupla,
     # crase, `\`, `$` e demais metacaracteres (§4.1).
-    if [ "$_pl_reopen" = 1 ]; then
+    if [ "$_pl_resume" = 1 ]; then
+      # Modo retomada (issue #312): `/feature-00c-resume <SHORT>
+      # [--resposta-bloqueio "<TEXTO>"]` (argument-hint de
+      # feature-00c-resume.md). Resposta ja validada antes do loop; mesma
+      # sanitizacao da descricao, logo o mesmo envelope e seguro.
+      if [ -n "$_pl_desc_raw" ]; then
+        _pl_desc=$(_pl_sanitize_desc "$_pl_desc_raw")
+        _pl_prompt=$(printf "'/feature-00c-resume %s --resposta-bloqueio \"%s\"'" "$_pl_short" "$_pl_desc")
+      else
+        _pl_prompt=$(printf "'/feature-00c-resume %s'" "$_pl_short")
+      fi
+    elif [ "$_pl_reopen" = 1 ]; then
       # Modo reabertura (issue #245): `/feature-00c --reopen <SHORT>
       # "<INCREMENTO>"` (feature-00c.md §"Modo de reabertura"). Incremento
       # ja validado (nao-vazio, <=500 chars) antes do loop; mesma
@@ -877,6 +1014,15 @@ _pl_cmd_emit() {
         "$_pl_split_target" "$_pl_worktree" "$_pl_claude_argv")
     else
       _pl_line2=$(printf 'cd "%s" && %s' "$_pl_worktree" "$_pl_claude_argv")
+    fi
+
+    if [ "$_pl_resume" = 1 ]; then
+      # Worktree e state ja existem (validado antes do loop): sem
+      # `cstk session start`, que recusaria a worktree existente.
+      printf '%s\n' "$_pl_line2"
+      _pl_write_log "$_pl_repo" "$_pl_short" "$_pl_repo_name" "$_pl_worktree" \
+        "resumed" "$_pl_line2" || :
+      continue
     fi
 
     printf '%s\n%s\n' "$_pl_line1" "$_pl_line2"

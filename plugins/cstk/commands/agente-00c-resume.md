@@ -134,6 +134,26 @@ ultima Decisao da execucao + diagnostico tecnico:
 
 Em ambos os casos, emit aviso na saida e termine sem invocar orquestrador.
 
+### 3.bis Telemetria desta sessao (read-only, best-effort — issue #312)
+
+A sessao que retoma pode nao ser a que iniciou a execucao: um relancamento
+(terminal novo, pane de tmux, `cstk session start --reset`) sobe outro
+processo `claude`, e se ele subir sem exporter TODA onda seguinte fecha com
+`otel_usage` null (`otel_absent_reason: sem-snapshot`), sem aviso. Rode o
+mesmo diagnostico do `/agente-00c`:
+
+```sh
+OT_OUT=$(otel-usage.sh preflight 2>&1) || :
+```
+
+Nunca condiciona a retomada. Se `$OT_OUT` trouxer `status=port-conflict` ou
+`status=exporter-down`, inclua no resultado ao operador (passo 9) a linha
+`Telemetria: <status> — o consumo desta sessao nao sera medido (otel_usage
+null em toda onda). Relance o claude com o exporter ligado: funcao claude()
+do rc num shell interativo, ou o prefixo env de parallel-launch.sh emit`.
+`ok`/`disabled`/`unverified`: nada a dizer. Em status terminal (passo 4),
+descarte `$OT_OUT`.
+
 ### 4. Verificar status atual
 
 ```bash
@@ -727,7 +747,8 @@ Tipo: <retomada apos bloqueio|retomada apos schedule>
 ```
 
 `$WS_OUT` (composto em §6.bis) e anexado verbatim ao final do sumario
-acima — nunca resumido nem reformatado.
+acima — nunca resumido nem reformatado. A linha de telemetria do passo
+3.bis, quando houver, vai logo abaixo dele.
 
 ### 9.bis Verificacao manual de sessoes paralelas lancadas neste repo (FR-013)
 

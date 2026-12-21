@@ -396,6 +396,18 @@ humana. Kill switch: `tmux kill-pane -t <pane_id>` + `cstk session end
 <short>`. Via manual de verificação: `cstk session list`,
 `roadmap-status.sh --json`, `tmux list-panes -a` (§6.bis).
 
+Para relançar uma filha (sessão morta, pane fechado, worktree recriada com
+`cstk session start --reset`), feche o pane antigo e componha a linha com
+`parallel-launch.sh emit --resume --repo <repo> --feature <short>
+[--answer "<resposta ao bloqueio pendente>"]`. Sai só a linha de lançamento
+com `/feature-00c-resume`, o mesmo prefixo `env` de telemetria e o
+`CSTK_COORDINATOR_NAME`. Uma linha `claude ... /feature-00c-resume` digitada
+à mão num pane do tmux sobe sem o exporter OTel, porque o tmux a roda num
+shell não interativo, onde a função `claude()` do rc não existe; toda onda
+seguinte fecha com `otel_usage` nulo (issue #312). Os dois comandos de
+retomada agora rodam `otel-usage.sh preflight` e repassam `port-conflict` ou
+`exporter-down` ao operador.
+
 | Componente | Localização |
 |-----------|-------------|
 | Fronteira + indício de sobreposição | `plugins/cstk/skills/review-features/scripts/roadmap-frontier.sh` |

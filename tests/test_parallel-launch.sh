@@ -19,6 +19,9 @@
 #   enforcement-log.jsonl: schema CHK125, scrub aplicado, best-effort
 #   testes adversariais (2.7): nome de repo com espaco/aspa (quoting),
 #         short-name malicioso (injecao) rejeitado pela revalidacao
+#   emit --resume (issue #312): relancamento de filha com worktree e state,
+#         mesmo prefixo de telemetria, --answer -> --resposta-bloqueio,
+#         validacao antes de imprimir, combinacoes de modo invalidas
 #   -h/--help
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -681,6 +684,139 @@ scenario_emit_reopen_guarda_duplicidade_continua_valendo() {
   [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT"; return 1; }
   assert_stdout_not_contains "session start auth-basica" || return 1
   assert_stderr_contains "guarda anti-duplicidade" || return 1
+}
+
+# ==== emit --resume (issue #312) ====
+#
+# Caso real: a coordenadora relancou a filha a mao com /feature-00c-resume
+# num pane de tmux, sem o prefixo env; o processo subiu sem exporter e 18
+# ondas fecharam com otel_usage null. O modo --resume compoe essa linha com
+# as mesmas garantias do lancamento original.
+
+# _pl_resumable REPO SHORT: worktree derivada (<repo>-<short>) com state.
+_pl_resumable() {
+  mkdir -p "$1-$2/.claude/feature-00c-state/$2"
+  echo db > "$1-$2/.claude/feature-00c-state/$2/state.db"
+}
+
+scenario_emit_resume_compoe_prompt_de_retomada() {
+  _repo="$TMPDIR_TEST/repo-res"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  assert_stdout_contains "claude --name \"cstk-feature/auth-basica\" '/feature-00c-resume auth-basica'" || return 1
+  # worktree ja existe: nada de session start (recusaria a worktree)
+  assert_stdout_not_contains "cstk session start" || return 1
+  assert_stdout_not_contains "/feature-00c \"" || return 1
+}
+
+scenario_emit_resume_leva_telemetria_e_coordenadora() {
+  command -v python3 >/dev/null 2>&1 || { _fail "pre-requisito ausente" "python3"; return 2; }
+  command -v tmux >/dev/null 2>&1 || { _fail "pre-requisito ausente" "tmux nao instalado"; return 2; }
+  _repo="$TMPDIR_TEST/repo-res-otel"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica \
+    --tmux-target %70 --coordinator-name cstk-coord/meu-repo
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  assert_stdout_contains "tmux split-window -t %70 -c \"$_repo-auth-basica\"" || return 1
+  assert_stdout_contains "env CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_METRICS_EXPORTER=prometheus" || return 1
+  assert_stdout_match "OTEL_EXPORTER_PROMETHEUS_PORT=[0-9]+ CSTK_OTEL_ENDPOINT=http://127\.0\.0\.1:[0-9]+/metrics" || return 1
+  assert_stdout_contains "CSTK_COORDINATOR_NAME=cstk-coord/meu-repo claude --name" || return 1
+}
+
+scenario_emit_resume_answer_vira_resposta_bloqueio() {
+  _repo="$TMPDIR_TEST/repo-res-ans"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica \
+    --answer "block-015: resolvido, siga pela FASE 5"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT; stderr=$_CAPTURED_STDERR"; return 1; }
+  assert_stdout_contains "'/feature-00c-resume auth-basica --resposta-bloqueio \"block-015: resolvido, siga pela FASE 5\"'" || return 1
+  case "$_CAPTURED_STDERR" in *"perdeu aspas"*) _fail "nao deveria avisar" "$_CAPTURED_STDERR"; return 1 ;; esac
+}
+
+scenario_emit_resume_answer_com_injecao_sanitizada_e_avisa() {
+  _repo="$TMPDIR_TEST/repo-res-inj"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica \
+    --answer "ok'; rm -rf / #\$(whoami) \`id\` \"PR\""
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_not_contains "\$(whoami)" || return 1
+  assert_stdout_not_contains '`id`' || return 1
+  assert_stdout_match "'/feature-00c-resume auth-basica --resposta-bloqueio \"[^'\"]*\"'" || return 1
+  assert_stderr_contains "perdeu aspas ou metacaracteres" || return 1
+}
+
+scenario_emit_resume_sem_state_exit2_sem_stdout() {
+  _repo="$TMPDIR_TEST/repo-res-nostate"
+  mkdir -p "$_repo" "$_repo-segunda"
+  _pl_resumable "$_repo" primeira
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature primeira --feature segunda
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit esperado 2 (segunda sem state)" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "sem state.json nem state.db" || return 1
+  # nada impresso: nem a filha valida anterior (lote meio impresso)
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout deveria ser vazio" "$_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_emit_resume_answer_limite_4000_bytes() {
+  _repo="$TMPDIR_TEST/repo-res-4000"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  _a4000=$(printf 'a%.0s' $(seq 1 4000))
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica --answer "$_a4000"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "4000 bytes deveria passar" "exit $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stdout_contains "$_a4000\"'" || return 1
+  # 4001: recusa, sem corte e sem stdout.
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica --answer "${_a4000}b"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "4001 bytes deveria recusar" "exit $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "4001 bytes" || return 1
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout deveria ser vazio" "$_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_emit_resume_combinacoes_invalidas_exit2() {
+  _repo="$TMPDIR_TEST/repo-res-combo"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --reopen --feature auth-basica --answer x
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "--resume + --reopen deveria ser exit 2" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "modos excludentes" || return 1
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica --description x
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "--resume + --description deveria ser exit 2" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "use --answer" || return 1
+  capture "$SCRIPT" emit --repo "$_repo" --feature auth-basica --answer x
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "--answer sem --resume deveria ser exit 2" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stderr_contains "--answer so vale com --resume" || return 1
+  capture "$SCRIPT" emit --repo "$_repo" --resume --answer x --feature auth-basica
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "--answer antes de --feature deveria ser exit 2" "obtido $_CAPTURED_EXIT"; return 1; }
+  [ -z "$_CAPTURED_STDOUT" ] || { _fail "stdout deveria ser vazio" "$_CAPTURED_STDOUT"; return 1; }
+}
+
+scenario_emit_resume_worktree_ativa_nao_bloqueia() {
+  # Na retomada a worktree ativa e pre-requisito, nao duplicidade.
+  _repo="$TMPDIR_TEST/repo-res-wt"
+  _pl_git_repo "$_repo"
+  git -C "$_repo" worktree add -q -b auth-basica "$_repo-auth-basica" 2>/dev/null \
+    || { _fail "setup" "git worktree add falhou"; return 1; }
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "'/feature-00c-resume auth-basica'" || return 1
+  case "$_CAPTURED_STDERR" in *"guarda anti-duplicidade"*) _fail "nao deveria bloquear" "$_CAPTURED_STDERR"; return 1 ;; esac
+}
+
+scenario_emit_resume_enforcement_log_registra_resumed() {
+  _repo="$TMPDIR_TEST/repo-res-log"
+  mkdir -p "$_repo"
+  _pl_resumable "$_repo" auth-basica
+  capture "$SCRIPT" emit --repo "$_repo" --resume --feature auth-basica
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit esperado 0" "obtido $_CAPTURED_EXIT"; return 1; }
+  _log="$_repo/.claude/enforcement-log.jsonl"
+  [ -f "$_log" ] || { _fail "log ausente" "$_log"; return 1; }
+  grep -q '"outcome":"resumed"' "$_log" || { _fail "outcome resumed ausente" "$(cat "$_log")"; return 1; }
+  grep -q 'feature-00c-resume auth-basica' "$_log" || { _fail "command sem a linha de retomada" "$(cat "$_log")"; return 1; }
 }
 
 # ==== -h/--help ====

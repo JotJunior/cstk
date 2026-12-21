@@ -1183,6 +1183,24 @@ trivial se necessario: `tmux kill-pane -t <pane_id>` + `cstk session end
 ter disparado ou nao (FR-013) — nao depende do resultado do experimento da
 FASE 0.
 
+**Relancar uma filha** (sessao morta, pane fechado, worktree recriada com
+`cstk session start --reset`): nunca monte a linha `claude ...
+/feature-00c-resume` a mao. O tmux roda o comando num `sh -c`
+nao-interativo, a funcao `claude()` do rc nao existe la e a filha sobe sem
+exporter — toda onda seguinte fecha com `otel_usage` null (issue #312,
+caso real com 18 ondas). Encerre o pane antigo (`tmux kill-pane -t
+<pane_id>`) e componha com o mesmo helper do lancamento:
+
+```bash
+parallel-launch.sh emit --resume --repo <repo> --feature <SHORT> \
+  [--answer "<resposta ao bloqueio pendente>"] \
+  --coordinator-name <nome> --tmux-target <pane>
+```
+
+Sai so a linha de lancamento (a worktree e o state ja existem), com o
+prefixo `env` de telemetria e `CSTK_COORDINATOR_NAME`. Sem state em
+`<worktree>/.claude/feature-00c-state/<SHORT>/`, exit 2 sem imprimir nada.
+
 **Preservacao de state ao fechar worktrees**: `.claude/` e gitignored, entao
 o `state.db`/`state.json` da execucao filha (com rounds, backups, report e
 `enforcement-log.jsonl`) NAO chega a branch principal pelo merge do PR — so
