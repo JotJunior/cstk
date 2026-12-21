@@ -185,6 +185,61 @@ easy to skip, so spell it out:
   it, and what execution or release boundary follows. Without that path it is
   a hardening note. A dependency check reports the path to the risk, not one
   line per advisory.
+- **The runtime is a dependency too.** Lockfile tools (`npm audit`,
+  `osv-scanner`) do not see the version of Node.js, Python or the JVM that
+  runs the code. Read the pinned runtime version and compare it with the
+  vendor's security advisories **at review time**, never with a list
+  remembered or written in this skill. When you could not consult the
+  advisories, say so in the coverage and never write "no known
+  vulnerability". A release index flag is not an advisory: in
+  `https://nodejs.org/dist/index.json`, `v26.15.1`, the fix for
+  CVE-2026-143945, has `"security": false` (checked on 2026-12-21).
+  - **Where Node.js is pinned:** `.nvmrc`, `.node-version`, `.tool-versions`,
+    `mise.toml` / `.mise.toml`; `engines.node`, `volta.node` and
+    `devEngines.runtime` in `package.json`; `FROM node:<tag>` in every
+    Dockerfile stage, resolving `FROM node:${VAR}` through its `ARG` and the
+    `ARG` default; `image: node:<tag>` in `docker-compose.yml` /
+    `compose.yaml`. A suffixed tag (`node:26.15.0-alpine3.22`) counts by the
+    version before the suffix.
+  - **Declared is not running.** npm does not enforce `engines` without
+    `engine-strict`, and a version-manager file applies only where that tool
+    is used. The finding is `confirmed` only when the evidence ties the
+    affected version to the process that runs in production (typically the
+    `FROM` of the deploy Dockerfile or the `image:` of the deploy compose
+    file) **and** shows untrusted input reaching the affected code. An
+    affected version found only in `engines`, `volta`, `devEngines` or a
+    version-manager file is `needs_validation`, with `node --version` on the
+    production host or image as the missing fact; so is an affected version
+    tied to production with no visible path from untrusted input.
+  - **Not pinned.** A floor-only range (`>=22`) or a moving tag (`node:26`,
+    `node:lts`, `node:current`, `node:latest`) that admits an affected
+    version is a hardening note naming the minimum safe version: the version
+    resolved depends on the host or the build date. An image pinned only by
+    digest (`node@sha256:…`), or a non-official image whose tag carries no
+    Node.js version (distroless, Chainguard and similar), is
+    `needs_validation`, with the Node.js version inside the image as the
+    missing fact.
+  - **Severity follows the effect the advisory demonstrates**, not its label.
+    Cite the file and line, the version found and the fixed version; the fix
+    is to upgrade **and** restart every process, rebuilding containers from
+    the new base image.
+
+  Real case: Node.js, December 2026, CVE-2026-143945
+  (<https://nodejs.org/blog/vulnerability/december-2026-json-parse-vulnerability>).
+  `JSON.parse()` corrupts memory when it rejects certain malformed, deeply
+  nested documents; `try`/`catch` and framework body parsers do not help.
+  Affected: 26 up to 26.15.0 and 27 alphas up to 27.0.0-alpha.0.3.0; fixed in
+  26.15.1 and 27.0.0-alpha.0.4.0; 22 and 24 are not affected. The process
+  crashes in every case, so untrusted input reaching `JSON.parse`
+  (`express.json()`, `body-parser`, `await req.json()`, an external API
+  response) on an affected version tied to production is `confirmed` `high`
+  (an unauthenticated actor stopping a shared service). The code-execution
+  exploit the project received needed an endpoint that sends the parsed JSON
+  back, the exact binary it was written for, and no HTTP reverse proxy in
+  front (behind nginx it failed, and the process still crashed). Only
+  evidence of all three makes it `critical`. When the repository does not
+  show whether a proxy sits in front, keep `high` and write the proxy as the
+  fact that would raise it, without guessing.
 - **Follow integrity across every handoff**: source, resolved inputs, build
   worker, artifact, test result, signature or attestation, promotion, update
   consumer. A broken handoff counts only when a different mutable name or an

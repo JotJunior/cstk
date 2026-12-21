@@ -170,6 +170,7 @@ Mitigations:
 - Private registry as **primary** index for internal packages; fall back to public only for explicit allowlisted names.
 - SBOM generation (CycloneDX or SPDX) on every build.
 - Automated dependency review (Dependabot, Renovate, Snyk).
+- Runtime version (Node.js, Python, JVM) pinned exactly where production runs it (deploy Dockerfile, compose file) and checked against the vendor's advisories at review time: lockfile tools do not see it. See "The runtime is a dependency too" in `SKILL.md`.
 
 ### CICD-SEC-4 — Poisoned Pipeline Execution (PPE)
 

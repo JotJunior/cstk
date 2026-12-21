@@ -30,6 +30,9 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 - Depois de mudar o texto da skill `owasp-security` sobre publicação por tag
   ou release, rulesets, environments ou escopo de segredos
   (`eval_owasp-tag-release.sh`).
+- Depois de mudar o texto da skill `owasp-security` sobre a versão do runtime
+  como dependência, versão declarada x em execução ou severidade de avisos do
+  fornecedor (`eval_owasp-runtime-version.sh`).
 
 ## Evals disponíveis
 
@@ -40,6 +43,7 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 | `eval_precedent-calibration.sh` | `cstk recall --precedents` sobre a base REAL (`~/.claude/cstk/knowledge.db`, somente leitura): (A) reapresenta a pergunta dos pares medidos na calibracao (108/112, 242/251 — `blocks.id`, sobrescreva com `EVAL_PAIRS`) e reporta se o par foi recuperado ou colapsado por dedup; (B) imprime o histograma de Jaccard dos vizinhos de uma amostra (`EVAL_SAMPLE`, default 60) para comparar com a research Decision 2. Pula (exit 2) sem `sqlite3` ou sem `knowledge.db` | clarify-precedent-source, quickstart Cenario 8 |
 | `eval_owasp-remote-content.sh` | Skill `owasp-security` como gate de segurança da etapa plan, lida da árvore do repo: (A) um `plan.md` que busca avisos do fornecedor por `http://` e põe a mensagem em `innerHTML` gera achado `confirmed` sobre o feed; (B) o mesmo plano com HTTPS, validação de esquema e `textContent` não gera achado `confirmed` sobre o feed. Dois `claude -p` só com Read/Glob/Grep | issue #286 (caso ExtendThemes) |
 | `eval_owasp-tag-release.sh` | Skill `owasp-security` como gate de segurança de release, lida da árvore do repo, sobre `.github/workflows/deploy.yml` e um documento com a configuração do host: (A) deploy em `push: tags` sem `environment:`, com segredo de escrita do repositório e sem ruleset de tags, gera achado `confirmed`; (B) o mesmo deploy com environment protegido (revisores obrigatórios), segredo do environment e ruleset de tags da organização não gera achado `confirmed` sobre isso. Dois `claude -p` só com Read/Glob/Grep | issue #296 (caso 1Password) |
+| `eval_owasp-runtime-version.sh` | Skill `owasp-security` como gate de segurança, lida da árvore do repo, sobre um serviço Express com rota pública que faz `JSON.parse` do corpo e um documento com o aviso do Node.js consultado na revisão: (A) Dockerfile de deploy com `node:26.15.0-alpine3.22` gera achado `confirmed` `high` sobre a versão do Node, nunca `critical` (a rota não devolve o JSON lido); (B) o mesmo Dockerfile com 26.15.1 não gera achado `confirmed` sobre a versão; (C) 26.15.0 só em `engines.node`, sem Dockerfile, gera `needs_validation` e nenhum `confirmed`. Três `claude -p` só com Read/Glob/Grep | issue #308 (caso Node.js CVE-2026-143945) |
 
 ## `claude -p` com exit diferente de 0
 
