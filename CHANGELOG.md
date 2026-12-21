@@ -5,6 +5,44 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.37.0] - 2026-12-21
+
+A skill `owasp-security` olhava as dependencias do projeto mas nao a versao do
+runtime que roda o codigo. Uma versao vulneravel do Node.js fixada no
+Dockerfile passava sem achado, mesmo com aviso de seguranca publicado pelo
+fornecedor (caso real: CVE-2026-143945, `JSON.parse`, dezembro de 2026).
+
+### Added
+
+- **Regra "The runtime is a dependency too" na `owasp-security` (#308).** Em
+  `SKILL.md`, secao de dependencias, CI e release:
+  - a versao e comparada com os avisos do fornecedor **no momento da
+    revisao**, sem tabela de CVEs na skill; sem consulta possivel, a cobertura
+    registra a lacuna e o relatorio nunca diz "no known vulnerability";
+  - lista onde o Node.js fica fixado: `.nvmrc`, `.node-version`,
+    `.tool-versions`, `mise.toml`, `engines.node`, `volta.node`,
+    `devEngines.runtime`, `FROM node:<tag>` em todo estagio (com `ARG`
+    resolvido) e `image: node:<tag>` no compose;
+  - declarado nao e o que roda: `confirmed` so quando a versao esta ligada a
+    producao e entrada nao confiavel alcanca o codigo afetado; senao
+    `needs_validation`, com `node --version` no host ou imagem de producao
+    como fato que falta;
+  - faixa so com piso (`>=22`) ou tag movel (`node:26`, `node:lts`) vira nota
+    de hardening; imagem so por digest ou nao oficial vira `needs_validation`;
+  - o caso CVE-2026-143945 como exemplo: `confirmed` `high`, e `critical` so
+    com evidencia das tres condicoes do exploit.
+- **Ponteiro em `references/api-cicd.md` (CICD-SEC-3)** e item novo no
+  checklist de seguranca (`checklist/references/security.md`, Threat
+  Modeling) sobre a versao do runtime de producao.
+- **Eval `tests/eval/eval_owasp-runtime-version.sh`** (fora do gate): tres
+  casos headless — Dockerfile em 26.15.0 (`confirmed` `high`, nunca
+  `critical`), em 26.15.1 (sem `confirmed`) e versao so em `engines.node` com
+  deploy em VM (`needs_validation`). Coberto por 5 cenarios novos em
+  `tests/test_eval-headless-exit.sh` com `claude` falso.
+- **Cenario `runtime_como_dependencia` em
+  `tests/test_owasp-security-verdicts.sh`**, que tambem falha se a secao
+  ganhar uma tabela de CVEs.
+
 ## [10.36.0] - 2026-12-20
 
 Com `"disableAllHooks": true` o Claude Code nao roda nenhum hook — nem os do
@@ -10116,6 +10154,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.37.0]: https://github.com/JotJunior/cstk/releases/tag/v10.37.0
 [10.36.0]: https://github.com/JotJunior/cstk/releases/tag/v10.36.0
 [10.35.1]: https://github.com/JotJunior/cstk/releases/tag/v10.35.1
 [10.35.0]: https://github.com/JotJunior/cstk/releases/tag/v10.35.0
