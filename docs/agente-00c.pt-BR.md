@@ -497,3 +497,223 @@ Complementos do runtime: hook `PostToolUse` de métrica de tool calls
 (sidecar append-only, v5.21.0) e envelope diagnóstico
 `DIAG|severity|code|message|fix` nos helpers POSIX (`_diag.sh`, v5.22.0)
 — o campo `fix` diz o próximo passo acionável para o agente.
+
+## Provisionando os hooks do runtime num projeto (`cstk hooks`)
+
+Os hooks do runtime 00c — `pretooluse-bash-guard.sh` (guarda
+fail-closed de Bash), `posttooluse-tool-call-tick.sh` (métrica de tool calls
+por onda) e `sessionstart-wakeup-check.sh` (numa sessão nova, avisa que uma
+onda agendada não disparou e indica o comando de retomada; nunca retoma) —
+só rodam num projeto-alvo
+depois de copiados para `.claude/hooks/` **e** registrados em
+`.claude/settings.json`.
+
+O `cstk install --scope project agente-00c-runtime` faz isso, mas também
+copia a skill, 7 commands e 8 agents para dentro do repo. Quando você quer
+apenas os hooks:
+
+```bash
+cd ~/projects/meu-projeto-alvo
+cstk hooks install                    # toca só .claude/hooks/ + settings.json
+cstk hooks install --dry-run          # mostra o plano sem escrever
+cstk hooks install --project-path ../outro-projeto
+cstk hooks install --remove-classic   # deduplica contra o plugin, sem prompt
+cstk hooks install --local            # registra em settings.local.json (repos de terceiros)
+cstk hooks install --with-skill-shell-guard  # opt-in: shell inline de skill passa pelo bash-guard (Claude Code >= 2.1.332)
+cstk hooks status                     # read-only: onde cada hook esta registrado?
+```
+
+**Repos de terceiros** (`--local`, issue #135): quando o time do cliente
+versiona `.claude/settings.json` de propósito, uma ferramenta pessoal não
+tem o que fazer lá dentro. `--local` grava o *registro* em
+`.claude/settings.local.json` — o Claude Code **soma** hooks entre escopos
+e o arquivo local costuma estar gitignored — então os hooks disparam só
+para você e o arquivo do time fica byte a byte intacto. Os scripts
+continuam em `.claude/hooks/`; para não sujar o `git status` do cliente
+sem mexer no `.gitignore` dele:
+
+```bash
+printf '.claude/hooks/\n.claude/settings.local.json\n.claude/*.bak\n.claude/*.bak-pre-dedup\n' >> .git/info/exclude
+```
+
+Os dois padrões `.bak` cobrem os backups que o **próprio comando** grava —
+`settings.json.bak` / `settings.local.json.bak` ao mesclar o registro, e
+`settings.json.bak-pre-dedup` ao remover um bloco clássico duplicado. Sem
+eles o backup aparece no `git status` do cliente e pega carona num
+`git add -A` distraído (issue #163).
+
+Idempotente como o fluxo padrão. Se o *outro* arquivo já registrar os
+hooks 00c (os dois disparariam, contando cada tool call em dobro) o comando
+avisa e oferece a mesma remoção do dedup do plugin (`--remove-classic`
+pula o prompt). `cstk hooks status` e `guard-hooks-status.sh check` leem
+os dois arquivos, então o `tick-mode` continua respondendo `hook` e o
+orquestrador não ticka na mão por cima de um hook ativo.
+
+Quando o plugin já fornece os hooks, o `cstk hooks install` pula o
+provisionamento clássico (plugin vence) e, se o projeto **ainda** carrega um
+registro clássico no `settings.json`, as duas camadas dispararam juntas.
+Nesse caso ele pergunta se pode remover o bloco clássico, apagando apenas as
+entradas dos hooks 00c que o plugin também registra — hooks de terceiros, o
+opt-in `posttooluse-loose-usage.sh` (que o plugin não traz) e todas as
+demais chaves do arquivo são preservados — e gravando backup em
+`settings.json.bak-pre-dedup`. Use `--remove-classic` para pular o prompt
+(scripts/CI). Sem TTY e sem a flag o bloco é **mantido**, com aviso: o
+`settings.json` é do operador e nunca é reescrito sem consentimento
+explícito.
+
+Sem esse passo a guarda de Bash fica inerte e `tool_calls`/`agent_usage`
+ficam zerados em todas as ondas. Para conferir o estado atual sem escrever
+nada:
+
+```bash
+guard-hooks-status.sh check --projeto-alvo-path .
+# <hook>  present|missing  registered|unregistered  current|stale|unknown
+```
+
+Hooks provisionados ainda podem estar desligados. Com `"disableAllHooks":
+true` o Claude Code não roda hook nenhum — nem os do projeto, nem os do local,
+nem os do plugin —, então a guarda de Bash fica inerte e `tool_calls` fica
+em 0. O `check` mantém a tabela, mas sai 1 com uma linha `ATENCAO:` citando o
+arquivo, o `tick-mode` responde `manual` e o `cstk setup` marca a área como
+falha em vez de oferecer `cstk hooks install`, que não religaria nada
+(issue #303). A regra, medida no Claude Code 2.1.353: se o
+`.claude/settings.local.json` tem a chave, vale o valor dele; senão, os hooks
+ficam desligados quando o seu settings de usuário ou o `.claude/settings.json`
+do projeto tiver `true`. O `false` do usuário não religa o `true` do projeto,
+nem o contrário. `guard-hooks-status.sh hooks-disabled --projeto-alvo-path .`
+mostra o veredito e a camada que decide.
+
+Rode `cstk hooks install` de novo após todo upgrade do cstk que toque os
+hooks: as cópias em `.claude/hooks/` são snapshots e nada as reconcilia com o
+catálogo. Cópia **stale** é tão danosa quanto ausente — roda um conjunto de
+regras antigo. Isso é regressão real, não hipótese: depois do cutover
+`state.json` → `state.db`, projetos ficaram com um tick hook que só sabia ler
+`state.json`, então `tool_calls` saía 0 em toda onda enquanto o check ainda
+reportava "3/3 hooks ativos". A quarta coluna existe para tornar isso
+visível, e o `tick-mode` cai para `manual` exatamente nesse pareamento (cópia
+cega ao backend + `state.db`), para a métrica sobreviver até você
+reprovisionar.
+
+## Custo real por onda (`otel-usage.sh`)
+
+Os contadores OpenTelemetry nativos do Claude Code são incrementados **a
+cada API request** e carregam o label `query_source` (`main` / `subagent` /
+`auxiliary`). Um snapshot no início e outro no fim da onda dão o consumo
+exato dela — inclusive o do próprio orquestrador, que o hook de spawn nunca
+consegue capturar (o spawn do orquestrador *envolve* a onda, então o
+`tool_result` dele chega depois que a onda já fechou).
+
+Ativa-se com duas variáveis de ambiente — **sem API key, sem Admin key, sem
+organização**; funciona em plano de assinatura:
+
+```bash
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_METRICS_EXPORTER=prometheus
+```
+
+O `state-ondas.sh start`/`end` passa a preencher `.waves[N].otel_usage`
+sozinho. Sem as variáveis tudo é no-op e o campo fica `null` — **ausente,
+nunca zero fabricado**.
+
+Medido numa task delegada: `main` $0,156, `subagent` $0,141, `auxiliary`
+$0,001 — o subagente era ~47% do gasto, exatamente a fatia que o painel
+mostrava como `—`.
+
+**Recorte por skill (issue #297).** Os mesmos contadores trazem o label
+`skill_name` nas requisições feitas durante uma skill (observado no Claude
+Code 2.1.349 com o nome real da skill; desde a 2.1.348 as skills de plugins
+de terceiros também vêm com o nome, salvo com `OTEL_LOG_TOOL_DETAILS=0`). O
+`otel_usage` ganha `by_skill` (custo e tokens por skill) e `without_skill`
+(tudo o que rodou fora de uma skill), e o resumo de onda mostra os dois na
+linha `Consumo por skill`. Os dois ficam `null`, exibidos como `nao medido` e
+nunca como `0`, quando nenhum dos snapshots viu o label ou quando um deles é
+anterior à coluna; o total da onda não muda.
+
+**Comparação de custo através do Claude Code 2.1.349.** A partir dessa versão
+as métricas também contam requisições em background e respostas cortadas num
+gateway dos apps Claude, então totais medidos antes e depois dela não são
+diretamente comparáveis.
+
+O exporter escuta em `127.0.0.1:9464`; nada sai da máquina. Labels de
+identidade (`user_email`, `user_id`, `user_account_*`, `organization_id`)
+são descartados no snapshot e nunca tocam o disco. Use `CSTK_OTEL_ENDPOINT`
+para apontar a outra porta.
+
+**Vários processos do Claude Code ao mesmo tempo? Dê uma porta a cada um.**
+Só UM processo consegue o bind da porta fixa `9464` — o primeiro que abrir
+ganha. Qualquer outro processo (outra aba do terminal, outro projeto) falha o
+bind em silêncio: as métricas dele não são expostas em lugar nenhum, os
+snapshots por onda scrapeiam as sessões velhas do processo *vencedor*, e o
+guard do delta descarta o resultado corretamente — `otel_usage` sai `null` em
+**todas as ondas** daquela execução, com o painel sem custo nenhum. Caso real:
+um `claude -c` de dois dias de outro projeto segurava a porta e uma execução
+inteira de 16 ondas não mediu nada.
+
+A correção é uma função-launcher no seu `~/.zshrc` que pede ao OS uma porta
+livre a cada lançamento (bind na porta `0` deixa o kernel escolher) e aponta o
+scraper do cstk para ela via `CSTK_OTEL_ENDPOINT` — hooks e scripts do runtime
+rodam dentro do processo do Claude, então herdam as duas variáveis.
+
+> Desde a v6.9.0 raramente é preciso fazer isso à mão: o `cstk install`
+> oferece esse wrapper como **opt-in** na primeira instalação (escreve no rc
+> do seu shell entre marcadores `# >>> cstk telemetry >>>`, só com
+> consentimento explícito — nunca em ambiente não-interativo), e
+> `cstk help telemetry` imprime o bloco canônico pronto para colar se você
+> recusou ou quiser configurar depois.
+
+```zsh
+# Um exporter OTel por processo do claude: OS sorteia porta livre a cada lancamento.
+claude() {
+  local _otel_port
+  _otel_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()' 2>/dev/null)
+  if [ -n "$_otel_port" ]; then
+    OTEL_EXPORTER_PROMETHEUS_PORT=$_otel_port \
+    CSTK_OTEL_ENDPOINT="http://127.0.0.1:${_otel_port}/metrics" \
+    command claude "$@"
+  else
+    command claude "$@"   # sem python3: cai na porta default fixa
+  fi
+}
+```
+
+> **O wrapper também é requisito duro da captura de consumo avulso**
+> (`cstk usage`, issue #162), não só conveniência para multi-processo: o
+> `posttooluse-loose-usage.sh` gateia em `CSTK_OTEL_ENDPOINT` e sai `0` mudo
+> sem ela. Diferente do caminho por onda — que cai na porta default fixa — a
+> captura avulsa **não** tem fallback: sem a variável (ou um `export`
+> equivalente à mão) ela fica inerte e o `cstk usage` responde `nao medido`.
+> Ver [docs/cstk-usage.pt-BR.md](./cstk-usage.pt-BR.md#requisitos).
+
+Zero configuração por sessão: cada `claude` que você digita ganha um exporter
+isolado e uma medição isolada. De bônus, o guard "exatamente uma sessão
+cresceu" do delta passa a ver só as sessões daquele processo — os descartes
+por ambiguidade (`null` por sessões concorrentes) praticamente desaparecem.
+
+> **O wrapper só cobre o `claude` DIGITADO no seu shell.** Ele é uma *função*
+> de shell, e `exec` nunca resolve função — então, até a v9.4.0, toda sessão
+> iniciada por `cstk session start --claude`, `cstk 00c` ou pela leva
+> paralela do roadmap rodava com telemetria **nenhuma**, que é exatamente o
+> que a issue #168 mediu. Desde a v9.4.0 esses três lançadores ligam as
+> variáveis por conta própria (uma porta sorteada por processo), sem depender
+> do seu rc, do seu shell nem do tmux — e o mesmo vale para quem instala pelo
+> plugin nativo, que não provisiona wrapper algum. Desligue com
+> `CSTK_TELEMETRY_AUTO=0`; um `CSTK_OTEL_ENDPOINT` ou
+> `CLAUDE_CODE_ENABLE_TELEMETRY` já presente no ambiente também vence. O que
+> nascer fora dos dois caminhos (IDE, app desktop) continua na porta default
+> fixa.
+
+Diagnóstico rápido quando o painel não mostra custo em onda nenhuma: veja
+quem é o dono da porta e se o diretório de trabalho dele é mesmo o projeto
+da execução:
+
+```bash
+lsof -nP -iTCP:9464 -sTCP:LISTEN     # quem e o dono da porta do exporter?
+lsof -p <PID> | grep cwd             # ...e de qual projeto?
+```
+
+Ou deixe o runtime decidir: `otel-usage.sh preflight` responde "ESTA sessão
+vai ser medida?" deterministicamente — `status=ok` (exporter pertence a um
+ancestral deste processo), `port-conflict` com PID e cwd do dono (exit 3),
+`exporter-down` (exit 4), `disabled` ou `unverified`. Os commands 00c rodam
+o preflight no diagnóstico inicial e repassam qualquer aviso ao operador
+antes da onda-001.

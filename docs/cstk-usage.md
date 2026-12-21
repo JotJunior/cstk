@@ -82,8 +82,8 @@ panel keeps showing per-wave cost normally — giving the impression that
 telemetry is fully configured — while loose capture stays inert.
 
 The supported way to set it is the `claude()` launcher wrapper (`cstk help
-telemetry` prints the ready-to-paste block; see the telemetry section of
-[README.md](../README.md)), which exports it at every launch. Exporting it by
+telemetry` prints the ready-to-paste block; see
+[Real per-wave cost](./agente-00c.md#real-per-wave-cost-otel-usagesh)), which exports it at every launch. Exporting it by
 hand in your shell rc works too, as long as it reaches the `claude` process.
 
 ### Checking whether capture is actually armed
@@ -159,7 +159,7 @@ The cstk sets neither. Those are log events, which reach only a logs exporter
 (`OTEL_LOGS_EXPORTER`): the same live-receiver cost as the trace spans above.
 The per-wave cost per skill reads the `skill_name` label of the metric
 counters the cstk already scrapes, which carries the skill's name without any
-extra variable (README, "Real per-wave cost").
+extra variable (`docs/agente-00c.md`, "Real per-wave cost").
 
 ### Cost comparisons across Claude Code 2.1.349 (issue #295)
 

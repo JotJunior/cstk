@@ -83,8 +83,8 @@ que dá a impressão de telemetria configurada — enquanto a captura avulsa
 fica inerte.
 
 A forma suportada de setá-la é o wrapper `claude()` de lançamento (`cstk
-help telemetry` imprime o bloco pronto; ver a seção de telemetria do
-[README.pt-BR.md](../README.pt-BR.md)), que a exporta a cada lançamento.
+help telemetry` imprime o bloco pronto; ver
+[Custo real por onda](./agente-00c.pt-BR.md#custo-real-por-onda-otel-usagesh)), que a exporta a cada lançamento.
 Exportar à mão no rc do shell também funciona, desde que chegue ao processo
 `claude`.
 
@@ -164,7 +164,7 @@ O cstk não liga nenhuma das duas. São eventos de log, que só chegam a um
 exporter de logs (`OTEL_LOGS_EXPORTER`): o mesmo custo de receptor vivo dos
 spans de trace acima. O custo por skill de cada onda lê o label `skill_name`
 dos contadores de métrica que o cstk já coleta, e esse label traz o nome da
-skill sem variável extra (README, "Custo real por onda").
+skill sem variável extra (`docs/agente-00c.pt-BR.md`, "Custo real por onda").
 
 ### Comparação de custo através do Claude Code 2.1.349 (issue #295)
 
