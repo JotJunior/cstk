@@ -5,6 +5,48 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.37.1] - 2026-12-21
+
+Uma filha de leva paralela relancada com `/feature-00c-resume` subia sem o
+exporter OTel: o `parallel-launch.sh emit` so compunha o lancamento inicial e o
+`--reopen`, entao a linha de retomada era montada a mao, sem o prefixo `env`
+de telemetria. As ondas seguintes fechavam com `otel_absent_reason:
+sem-snapshot` e ninguem era avisado, porque os comandos de retomada nao
+rodavam o preflight (caso real: 18 ondas seguidas sem tokens nem custo).
+
+### Fixed
+
+- **`parallel-launch.sh emit --resume [--answer TEXTO]` (#312).** Compoe a
+  linha de relancamento de uma filha com `/feature-00c-resume <short>` ja com
+  o prefixo `env` de telemetria e o nome da coordenadora:
+  - `--answer` vira `--resposta-bloqueio "<texto>"`, com a mesma sanitizacao
+    da descricao e aviso em stderr quando ela altera o texto; acima de 4000
+    bytes o script recusa (exit 2), sem cortar;
+  - exige `state.json` ou `state.db` da feature na worktree; faltando para
+    qualquer filha, sai com exit 2 antes de imprimir qualquer linha;
+  - nao imprime `cstk session start` (a worktree ja existe) e nao aplica a
+    guarda de worktree duplicada;
+  - `--resume` com `--reopen`, `--resume` com `--description` e `--answer`
+    sem `--resume` sao recusados (exit 2);
+  - o `enforcement-log` registra o outcome `resumed`.
+- **Preflight de telemetria nos comandos de retomada (#312).**
+  `/feature-00c-resume` (secao 2.ter) e `/agente-00c-resume` (secao 3.bis)
+  rodam `otel-usage.sh preflight` antes de spawnar o orquestrador. `status=
+  port-conflict` ou `status=exporter-down` vira aviso no resultado entregue ao
+  operador, com o `emit --resume` como remediacao; a retomada nao e bloqueada.
+
+### Changed
+
+- **Docs.** `agente-00c.md` §6.bis ganhou o paragrafo "Relancar uma filha";
+  `docs/agente-00c.md` e `docs/agente-00c.pt-BR.md` descrevem o relancamento e
+  o preflight novo.
+
+### Tests
+
+- 9 cenarios novos em `tests/test_parallel-launch.sh` (`emit_resume_*`) e o
+  teste interno `tests/test_command-resume-otel-preflight.sh` (3 cenarios),
+  registrado em `tests/run.sh::_is_internal_test`.
+
 ## [10.37.0] - 2026-12-21
 
 A skill `owasp-security` olhava as dependencias do projeto mas nao a versao do
@@ -10154,6 +10196,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.37.1]: https://github.com/JotJunior/cstk/releases/tag/v10.37.1
 [10.37.0]: https://github.com/JotJunior/cstk/releases/tag/v10.37.0
 [10.36.0]: https://github.com/JotJunior/cstk/releases/tag/v10.36.0
 [10.35.1]: https://github.com/JotJunior/cstk/releases/tag/v10.35.1
