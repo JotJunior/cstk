@@ -5,6 +5,56 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.38.0] - 2026-12-22
+
+O `cstk session end` pedia confirmacao por arquivo modificado, commit nao
+enviado e PR aberto, mas nao olhava a execucao 00c da worktree. Uma worktree
+com `/feature-00c` pausada ou em andamento era removida sem aviso: o state
+era preservado, porem com status nao terminal de uma worktree e de uma
+branch que deixaram de existir.
+
+### Added
+
+- **`cstk session end` avisa execucao 00c nao concluida (#318).** Antes do
+  prompt, o `end` le o status de `.claude/agente-00c-state/` e de cada
+  `.claude/feature-00c-state/<short>/` da worktree por `state-rw.sh get`
+  (`state.json` e `state.db`). Status `em_andamento` ou `aguardando_humano`
+  vira o quarto motivo de confirmacao, citando a execucao, o status e a
+  etapa corrente. O `end` so avisa: nunca escreve no state. A mensagem
+  orienta a abortar antes (`/feature-00c-abort`, `/agente-00c-abort`) quando
+  a execucao nao vai continuar.
+- **Leitura best-effort.** Status que nao pode ser lido (state corrompido,
+  `state-rw.sh` nao encontrado) gera um aviso e o `end` segue. A preservacao
+  do state continua fail-closed, como antes.
+
+### Changed
+
+- **Sem terminal interativo, `end` em worktree com execucao nao concluida
+  sai com exit 10.** O prompt sem resposta ja cancelava nos outros tres
+  motivos; agora vale tambem para este. `--force` pula o prompt e o aviso de
+  execucao nao concluida continua saindo. O kill switch da leva paralela
+  (`tmux kill-pane` + `cstk session end <short>`), rodado pela sessao
+  coordenadora, passa a exigir `--force`; `agente-00c.md` e
+  `docs/agente-00c*.md` dizem isso.
+- **`docs/cstk-session.md` e `docs/cstk-session.pt-BR.md`** descrevem o guard
+  novo.
+
+### Tests
+
+- 8 cenarios novos em `tests/cstk/test_session.sh`, com states criados pelo
+  runtime real nos dois backends: aviso e cancelamento, aceite preservando o
+  status, `aguardando_humano` em SQLite, execucao concluida sem aviso,
+  `--force`, `--discard-state`, state ilegivel e `state-rw.sh` ausente.
+- `tests/test_e2e_roadmap_wave.sh`: a filha de teste passou a promover
+  `.execution.status=concluida` antes de notificar `outcome=concluida`, como
+  o `/feature-00c` real faz. Antes ela notificava com o state em
+  `em_andamento`.
+
+### Sincronizacao
+
+- A mudanca esta em `cli/lib/session.sh`, runtime do binario: chega por
+  `cstk self-update`, nao por `cstk update`.
+
 ## [10.37.2] - 2026-12-22
 
 A regra de package-manager do `bash-guard.sh` so casava
@@ -10249,6 +10299,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.38.0]: https://github.com/JotJunior/cstk/releases/tag/v10.38.0
 [10.37.2]: https://github.com/JotJunior/cstk/releases/tag/v10.37.2
 [10.37.1]: https://github.com/JotJunior/cstk/releases/tag/v10.37.1
 [10.37.0]: https://github.com/JotJunior/cstk/releases/tag/v10.37.0
