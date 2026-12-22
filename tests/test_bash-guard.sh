@@ -519,4 +519,172 @@ scenario_check_path_sem_path_e_uso_incorreto() {
   [ "$_CAPTURED_EXIT" = 2 ] || { _fail "sem --path" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
 }
 
+# ==== Gerenciadores e execucao remota que a regra nao casava (issue #315) ====
+
+# _pkg_lines_block CATEGORIA  (comandos no fd 3, um por linha) -> todos negados.
+_pkg_lines_block() {
+  while IFS= read -r _plb <&3; do
+    [ -n "$_plb" ] || continue
+    _expect_block "$_plb" "$1" || return 1
+  done
+}
+
+# _pkg_lines_pass [PREFIXO]  (comandos no fd 3) -> todos passam, com o
+# prefixo (ex.: wrapper docker) na frente quando informado.
+_pkg_lines_pass() {
+  while IFS= read -r _plp <&3; do
+    [ -n "$_plp" ] || continue
+    capture "$SCRIPT" check-blocklist --command "${1:-}$_plp"
+    [ "$_CAPTURED_EXIT" = 0 ] || { _fail "${1:-}$_plp" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDERR"; return 1; }
+  done
+}
+
+scenario_pkg_install_gerenciadores_novos_bloqueados() {
+  _pkg_lines_block package-manager 3<<'EOF'
+uv add requests
+uv sync
+uv pip sync requirements.txt
+uv tool install ruff
+poetry add requests
+poetry install
+poetry update
+poetry sync
+pipx install cowsay
+pipx inject cowsay extra
+composer require foo/bar
+composer global require foo/bar
+composer install
+composer update
+bundle install
+bundle add rails
+bun add zod
+bun install
+bun update
+npm up
+yarn up lodash
+EOF
+}
+
+scenario_pkg_install_gerenciadores_novos_passam_no_wrapper() {
+  _pkg_lines_pass "docker compose exec app " 3<<'EOF'
+uv add requests
+uv sync
+poetry add requests
+pipx install cowsay
+composer require foo/bar
+bundle install
+bun add zod
+yarn
+EOF
+}
+
+scenario_pkg_yarn_sem_subcomando_bloqueado() {
+  _pkg_lines_block package-manager 3<<'EOF' || return 1
+yarn
+yarn --frozen-lockfile
+CI=1 yarn
+cd web && yarn
+EOF
+  _pkg_lines_pass 3<<'EOF'
+yarn --version
+yarn --help
+yarn test
+yarn run build
+EOF
+}
+
+scenario_pkg_exec_remoto_bloqueado() {
+  _pkg_lines_block package-exec 3<<'EOF'
+npx some-pkg
+npx tsc --noEmit
+npx -y some-pkg
+npm exec some-pkg
+npm x some-pkg
+bunx cowsay
+bun x cowsay
+pnpm dlx some-pkg
+yarn dlx some-pkg
+uvx ruff
+uv tool run ruff
+pipx run cowsay
+npm create vite@latest
+pnpm create vite
+yarn create vite
+bun create next-app
+npm init vite
+go run github.com/x/y@latest
+go run -race example.com/cmd@v1.2.3
+EOF
+}
+
+scenario_pkg_exec_forma_local_only_passa() {
+  # `--no` / `--no-install` logo apos o comando: so executa o que ja esta
+  # instalado (npx cancela com exit 1 se faltar).
+  _pkg_lines_pass 3<<'EOF'
+npx --no tsc --noEmit
+npx --no-install tsc
+npm exec --no -- tsc
+bunx --no-install tsc
+bun x --no-install tsc
+cd web && npx --no vitest run
+EOF
+}
+
+scenario_pkg_exec_no_depois_do_pacote_bloqueado() {
+  # Flag depois do pacote vai para o comando executado, nao para o npx.
+  _expect_block "npx evil --no" package-exec || return 1
+  _expect_block "bunx evil --no-install" package-exec || return 1
+}
+
+scenario_pkg_exec_passa_no_wrapper_docker() {
+  _pkg_lines_pass 3<<'EOF'
+docker compose exec web npx some-pkg
+docker run --rm node:22 npx create-vite
+docker exec app uvx ruff
+docker-compose run --rm app pnpm dlx some-pkg
+EOF
+}
+
+scenario_pkg_exec_casa_posicao_de_comando() {
+  _pkg_lines_block package-exec 3<<'EOF'
+cd web && npx vitest run
+CI=1 npx playwright test
+env CI=1 npx playwright test
+if npx evil; then echo x; fi
+echo $(npx evil)
+sh -c 'npx evil'
+EOF
+}
+
+scenario_pkg_exec_texto_que_cita_comando_passa() {
+  # Evidencia e mensagem de commit citam o comando sem executa-lo.
+  _pkg_lines_pass 3<<'EOF'
+state-decisions.sh register --evidencia "npx tsc --noEmit: src/foo.ts:12 error TS2322"
+git commit -m "rodei npx vitest e passou"
+echo "use pnpm dlx so no container"
+EOF
+}
+
+scenario_pkg_fora_de_escopo_passa() {
+  # Nao instalam nem executam pacote remoto: resolvem versao, editam o
+  # manifest ou rodam o que ja esta no projeto.
+  _pkg_lines_pass 3<<'EOF'
+go get github.com/x/y@latest
+go mod tidy
+cargo add serde
+go run ./cmd/server
+go run ./cmd -email a@b.c
+go test ./...
+uv run pytest
+npm init
+npm init -y
+npm run build
+npm test
+pnpm exec tsc
+bun run test
+bundle exec rspec
+composer run-script test
+EOF
+}
+
 run_all_scenarios

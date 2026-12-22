@@ -26,6 +26,17 @@
 # #186 — a forma de 3 palavras e a documentada nos CLAUDE.md de
 # projeto-alvo com container; o nivel de confianca dos quatro e o mesmo,
 # muda so a sintaxe).
+# Package managers cobertos (issue #315): npm/pnpm/yarn/bun, pip/pip3,
+# uv (add, sync, pip sync, tool install/upgrade), poetry, pipx, composer,
+# bundle, gem, brew, `go install`, `cargo install` e `yarn` sem subcomando.
+# Execucao direta de pacote remoto e categoria propria (`package-exec`):
+# npx / npm exec (passam so com `--no`), bunx / bun x (so com
+# `--no-install`), pnpm dlx, yarn dlx, uvx, uv tool run, pipx run,
+# `<gerenciador> create`, `npm init <pacote>` e `go run <pkg>@<versao>`.
+# Fora de proposito: `go get`, `go mod tidy`, `cargo add` (nao instalam).
+# Limitacoes: flag entre o gerenciador e o subcomando (`npm --prefix x
+# install`) nao e casada; `uv run` sincroniza o ambiente do projeto por
+# conta propria e nao e bloqueado.
 # Limitacao documentada: extracao de alvos de `rm` nao parseia quoting;
 # caminhos via variavel ($VAR/...) passam — o guard e defesa em
 # profundidade, nao sandbox.
@@ -138,13 +149,60 @@ _bg_check_blocklist_rules() {
   # Segment-aware: fecha o bypass em que a mera coexistencia de
   # "docker run" liberava o comando inteiro (`npm install x; docker run y`).
   # `npm ci` (issue #257) roda os mesmos lifecycle scripts do install.
-  if _bg_pkg_violation '(^|[[:space:]])(npm|pnpm|yarn|pip|pip3|gem|brew)[[:space:]]+(install|i|ci|add|update|upgrade)\b'; then
+  # Issue #315: `bun` e o alias `up` (npm update / bun update / yarn up)
+  # entram na mesma lista.
+  if _bg_pkg_violation '(^|[[:space:]])(npm|pnpm|yarn|pip|pip3|gem|brew|bun)[[:space:]]+(install|i|ci|add|update|upgrade|up)\b'; then
     _bg_emit_block "package-manager" "package install no host bloqueado (use 'docker exec/run' ou 'docker compose exec/run' como wrapper no MESMO segmento)"
+    return 1
+  fi
+  # Issue #315: gerenciadores que a lista acima nao casava. Criterio de
+  # entrada = o comando INSTALA pacote de terceiro no host (descricao
+  # oficial de cada um conferida em 2026-12-22). Ficam DE FORA, de proposito:
+  # `go get` e `go mod tidy` (so resolvem versao, editam go.mod e baixam
+  # fonte para o module cache) e `cargo add` (so edita Cargo.toml).
+  if _bg_pkg_violation '(^|[[:space:]])(uv[[:space:]]+(add|sync|pip[[:space:]]+sync|tool[[:space:]]+(install|upgrade))|poetry[[:space:]]+(add|install|update|sync)|pipx[[:space:]]+(install|upgrade|inject)|composer[[:space:]]+(global[[:space:]]+)?(require|r|install|i|update|u|upgrade|create-project)|bundle[[:space:]]+(install|update|add))\b'; then
+    _bg_emit_block "package-manager" "package install no host bloqueado (uv/poetry/pipx/composer/bundle; use 'docker exec/run' ou 'docker compose exec/run' como wrapper no MESMO segmento)"
+    return 1
+  fi
+  # `yarn` sem subcomando equivale a `yarn install` (Yarn Classic).
+  if _bg_yarn_bare_violation; then
+    _bg_emit_block "package-manager" "'yarn' sem subcomando roda 'yarn install': package install no host bloqueado (use o wrapper docker no MESMO segmento)"
     return 1
   fi
   # `go install` / `cargo install`
   if _bg_pkg_violation '(^|[[:space:]])(go|cargo)[[:space:]]+install\b'; then
     _bg_emit_block "package-manager" "go/cargo install no host bloqueado"
+    return 1
+  fi
+
+  # 2.bis Execucao direta de pacote remoto (issue #315) — mesmo vetor do
+  # install: o pacote e baixado e roda na hora. Ancorado na POSICAO DE
+  # COMANDO do segmento (_BG_CMD_POS), nao em qualquer espaco: texto de
+  # evidencia que cita o comando (`--evidencia "npx tsc --noEmit: ..."`)
+  # nao pode bloquear. Wrapper docker no mesmo segmento segue passando
+  # (o comando deixa de estar na posicao de comando).
+  #
+  # npx / npm exec / npm x: sem TTY o npm assume `--yes` e instala o que
+  # faltar (npm-exec.md). So passa com `--no` (ou o legado `--no-install`)
+  # logo apos o comando: executa apenas o que ja esta instalado e cancela
+  # com exit 1 se faltar.
+  if _bg_cmdpos_violation '(npx|npm[[:space:]]+(exec|x))([[:space:]]|$)' \
+       '(npx|npm[[:space:]]+(exec|x))[[:space:]]+--no(-install)?([[:space:]]|$)'; then
+    _bg_emit_block "package-exec" "npx/npm exec no host bloqueado sem '--no': sem TTY o npm assume --yes e instala o pacote que faltar. Use 'npx --no <cmd>' (so executa o que ja esta instalado) ou o wrapper docker no MESMO segmento"
+    return 1
+  fi
+  # bunx / bun x: procura local e cai para auto-instalacao do npm; passa
+  # so com `--no-install` logo apos o comando.
+  if _bg_cmdpos_violation '(bunx|bun[[:space:]]+x)([[:space:]]|$)' \
+       '(bunx|bun[[:space:]]+x)[[:space:]]+--no-install([[:space:]]|$)'; then
+    _bg_emit_block "package-exec" "bunx/bun x no host bloqueado sem '--no-install' (auto-instala do npm o pacote que faltar). Use 'bunx --no-install <cmd>' ou o wrapper docker no MESMO segmento"
+    return 1
+  fi
+  # Sem forma local-only: pnpm dlx, yarn dlx, uvx, uv tool run, pipx run,
+  # <gerenciador> create, npm init <pacote> (vira npm exec create-<pacote>;
+  # `npm init` puro e `npm init -y` seguem passando) e go run <pkg>@<versao>.
+  if _bg_cmdpos_violation '((pnpm|yarn)[[:space:]]+dlx|uvx|uv[[:space:]]+tool[[:space:]]+run|pipx[[:space:]]+run|(npm|pnpm|yarn|bun)[[:space:]]+create)([[:space:]]|$)|npm[[:space:]]+(init|innit)[[:space:]]+[^-[:space:]]|go[[:space:]]+run[[:space:]]+(-[^[:space:]]+[[:space:]]+)*[^-[:space:]][^[:space:]]*@' ''; then
+    _bg_emit_block "package-exec" "execucao direta de pacote remoto no host bloqueada (pnpm dlx, yarn dlx, uvx, uv tool run, pipx run, create/init <pacote>, go run <pkg>@<versao>); use o binario ja instalado no projeto ou o wrapper docker no MESMO segmento"
     return 1
   fi
 
@@ -297,6 +355,36 @@ _bg_pkg_violation() {
   _bg_segments \
     | grep -E "$1" 2>/dev/null \
     | grep -Ev '^[[:space:]]*docker([[:space:]]+compose|-compose)?[[:space:]]+(exec|run)[[:space:]]' \
+    >/dev/null 2>&1
+}
+
+# Posicao de comando de um segmento (issue #315): inicio do segmento,
+# depois de palavras de controle do shell, de wrappers que so repassam o
+# comando e de atribuicoes de ambiente (`CI=1 npx ...`, `if npx ...`,
+# `env A=1 time npx ...`).
+_BG_CMD_POS='^[[:space:]]*((if|then|else|elif|do|while|until|!|env|time|exec|command|nohup)[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
+
+# _bg_cmdpos_violation ERE [ERE_LIBERADA] -> 0 (violacao) se ALGUM segmento
+# tem ERE na posicao de comando e NAO tem ERE_LIBERADA na mesma posicao.
+# ERE_LIBERADA vazia = sem forma liberada.
+_bg_cmdpos_violation() {
+  if [ -n "$2" ]; then
+    _bg_segments \
+      | grep -E "${_BG_CMD_POS}($1)" 2>/dev/null \
+      | grep -Ev "${_BG_CMD_POS}($2)" \
+      >/dev/null 2>&1
+  else
+    _bg_segments | grep -E "${_BG_CMD_POS}($1)" >/dev/null 2>&1
+  fi
+}
+
+# _bg_yarn_bare_violation -> 0 (violacao) se ALGUM segmento e `yarn` so com
+# flags (ou sem nada): no Yarn Classic isso roda `yarn install`. Consultas
+# (`--version`, `--help`) seguem passando.
+_bg_yarn_bare_violation() {
+  _bg_segments \
+    | grep -E "${_BG_CMD_POS}yarn([[:space:]]+-[^[:space:]]+)*[[:space:]]*\$" 2>/dev/null \
+    | grep -Ev '[[:space:]](--version|-v|--help|-h)([[:space:]]|$)' \
     >/dev/null 2>&1
 }
 
@@ -574,8 +662,11 @@ USO:
   bash-guard.sh check           --command "CMD" --whitelist-file FILE
   bash-guard.sh check-path      --path PATH
 
-Blocklist: sudo, npm/pip/cargo/go/brew install (e npm ci) (sem docker exec/run no MESMO
-segmento), git push, kubectl apply, terraform apply/destroy, docker push,
+Blocklist: sudo, install de pacote no host — npm/pnpm/yarn/bun, pip, uv, poetry,
+pipx, composer, bundle, gem, brew, go/cargo install (sem docker exec/run no MESMO
+segmento) —, execucao direta de pacote remoto (npx/npm exec sem --no, bunx sem
+--no-install, pnpm dlx, yarn dlx, uvx, pipx run, create/init <pacote>,
+go run <pkg>@<versao>), git push, kubectl apply, terraform apply/destroy, docker push,
 helm install/upgrade, aws cli mutativo, gcloud deploy, git reset --hard,
 git clean -f, rm -rf fora de areas temporarias (~, $HOME, .., .git, absoluto
 fora de /tmp e afins), sqlite3 mutativo na knowledge.db, pipe curl/wget->shell,

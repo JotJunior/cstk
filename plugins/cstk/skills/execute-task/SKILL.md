@@ -135,8 +135,8 @@ A regra abaixo previne re-incidencia:
 
 | Tipo da afirmacao | Comando empirico |
 |-------------------|------------------|
-| Erro de tipo TS | `npx tsc --noEmit 2>&1 \| head -20` |
-| Comportamento runtime | `npx vitest run -t '<descricao>'` ou `pytest -k '<nome>'` |
+| Erro de tipo TS | `npx --no tsc --noEmit 2>&1 \| head -20` |
+| Comportamento runtime | `npx --no vitest run -t '<descricao>'` ou `pytest -k '<nome>'` |
 | Presenca de simbolo | `grep -rn '<sintaxe>' src/` ou `rg '<sintaxe>'` |
 | Forma de modulo | inspecionar `node_modules/<pkg>/package.json` (`types`, `exports`) |
 | Forma de payload | curl/fetch real, NUNCA fixture/mock |
@@ -149,7 +149,7 @@ Citar comando executado + fragmento literal do output (>=20 chars). Nao
 parafrasear. Nao "achei que fosse". Output literal:
 
 ```
---evidencia "npx tsc --noEmit: error TS2322 em src/foo.ts:12 'string' is not assignable to 'number'"
+--evidencia "npx --no tsc --noEmit: error TS2322 em src/foo.ts:12 'string' is not assignable to 'number'"
 ```
 
 ### Score maximo permitido sem evidencia: 2
@@ -450,7 +450,7 @@ Use o(s) comando(s) de lint/build padrao do stack em uso. Exemplos comuns:
 | Stack | Comandos tipicos |
 |-------|------------------|
 | Go | `go build ./...`, `golangci-lint run ./...`, `go vet ./...` |
-| Node / TypeScript | `npm run build`, `npx tsc --noEmit`, `npm run lint` |
+| Node / TypeScript | `npm run build`, `npx --no tsc --noEmit`, `npm run lint` |
 | Rust | `cargo build`, `cargo clippy -- -D warnings`, `cargo fmt --check` |
 | Python | `ruff check .`, `mypy .`, `python -m compileall .` |
 | Java/Kotlin | `mvn compile`, `mvn verify`, `./gradlew build` |

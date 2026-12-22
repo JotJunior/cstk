@@ -83,7 +83,7 @@ Before writing a line of test code, establish the ground truth. Do not assume.
    `.env.test`, `docker-compose.*.yml`, `playwright.config.*`, existing
    `e2e/`/`tests/e2e/` folders, CI workflow.
 3. **Inventory what already exists.** Is Playwright installed
-   (`npx playwright --version`)? Is there a config, an auth-setup project,
+   (`npx --no playwright --version`)? Is there a config, an auth-setup project,
    fixtures, a seeded test user? **Reuse the project's conventions** — do not
    reinvent a harness that already exists.
 4. **Confirm verification access.** Can the test environment query the DB
@@ -243,10 +243,10 @@ This is what separates an integration flow test from a UI test. Deep recipes in
 ## Step 6 — Run, triage by layer, stabilize
 
 ```bash
-npx playwright test            # full run
-npx playwright test --ui       # watch/debug interactively
-npx playwright show-trace ...  # open the trace of a failed run
-npx playwright test -g "register customer"   # one flow
+npx --no playwright test            # full run
+npx --no playwright test --ui       # watch/debug interactively
+npx --no playwright show-trace ...  # open the trace of a failed run
+npx --no playwright test -g "register customer"   # one flow
 ```
 
 Triage failures **by the layer that broke**, using the flow contract as the map:

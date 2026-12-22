@@ -38,7 +38,7 @@ export default defineConfig({
 
 `trace: 'on-first-retry'` keeps runs fast but captures a full timeline (DOM,
 network, console) the moment something flakes — open it with
-`npx playwright show-trace`.
+`npx --no playwright show-trace`.
 
 ---
 
