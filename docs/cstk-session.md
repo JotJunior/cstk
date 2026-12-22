@@ -22,7 +22,7 @@ cstk session list
 # Open a PR via gh (idempotent)
 cstk session pr iniciacao-membro
 
-# End the session (with guards for dirty/unpushed/open PR)
+# End the session (with guards for dirty/unpushed/open PR/unfinished 00c execution)
 cstk session end iniciacao-membro
 # Or force without prompts:
 cstk session end iniciacao-membro --force
@@ -41,7 +41,13 @@ cstk session end iniciacao-membro --force
 - `list [--json]` — table with `NAME BRANCH IDLE STATUS PATH`; combinable
   markers `CURRENT,*,STALE`
 - `end <name> [--force] [--discard-state]` — removes worktree + local branch;
-  prompts if there are uncommitted changes, unpushed commits, or an open PR.
+  prompts if there are uncommitted changes, unpushed commits, an open PR, or
+  a 00c execution in the worktree that is not finished (`em_andamento` or
+  `aguardando_humano`; the warning names the execution, its status and its
+  current stage). `--force` skips the prompt but still prints the
+  unfinished-execution warning. `end` never writes to the state: abort the
+  execution first (`/feature-00c-abort`, `/agente-00c-abort`) if it will not
+  continue. A status that cannot be read only produces a warning.
   Copies the worktree's 00c state into the main checkout first (collisions go
   to `.claude/session-state-backup/<name>/`, except a state restored by
   `start` whose original is unchanged in the main checkout: that one is

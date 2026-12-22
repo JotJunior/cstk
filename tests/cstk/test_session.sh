@@ -874,6 +874,159 @@ scenario_end_discard_state_skips_preservation() {
   assert_stderr_contains "DESCARTADOS" || return 1
 }
 
+# ==== Execucao 00c nao concluida no `end` (issue #318) ====
+#
+# Os states sao criados pelo runtime real (state-rw.sh init/set), nos dois
+# backends: o `end` le o status por `state-rw.sh get`, entao fixture escrita
+# a mao nao provaria a leitura sob SQLite.
+
+_E318_RW="$REPO_ROOT/plugins/cstk/skills/agente-00c-runtime/scripts/state-rw.sh"
+
+# _e318_setup <repo-dir> <session> -> cria repo + sessao; seta _src e _wt.
+_e318_setup() {
+  _src=$1
+  _make_repo_ignoring_claude "$_src"
+  ( cd "$_src" && CSTK_LIB="$CSTK_LIB" sh "$CSTK_BIN" session start "$2" >/dev/null ) || return 1
+  _wt="$( cd "$TMPDIR_TEST" && pwd -P )/$(basename "$_src")-$2"
+  [ -d "$_wt" ] || { _fail "precondition" "worktree nao criada: $_wt"; return 1; }
+}
+
+# _e318_init_state <state-dir> <json|sqlite> -> state com status
+# em_andamento e etapa briefing. HOME isolado: o backend nao pode depender
+# da config global da maquina que roda o teste.
+_e318_init_state() {
+  _e3_home="$TMPDIR_TEST/home-e318-$2"
+  mkdir -p "$_e3_home/.claude/cstk" "$(dirname "$1")"
+  if [ "$2" = sqlite ]; then
+    printf 'state_backend=sqlite\n' > "$_e3_home/.claude/cstk/config"
+  fi
+  env HOME="$_e3_home" sh "$_E318_RW" init --state-dir "$1" \
+    --execucao-id "x-e318" --projeto-alvo-path "/tmp/proj-e318" \
+    --descricao "fixture issue 318" >/dev/null 2>&1 \
+    || { _fail "fixture" "state-rw.sh init falhou ($2)"; return 1; }
+}
+
+_e318_have_jq() {
+  command -v jq >/dev/null 2>&1
+}
+
+scenario_end_execucao_em_andamento_avisa_e_cancela() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-a" opena || return 1
+  _sd="$_wt/.claude/feature-00c-state/opena"
+  _e318_init_state "$_sd" json || return 1
+  _before=$(cksum < "$_sd/state.json")
+  capture sh -c "echo n | (cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end opena)"
+  [ "$_CAPTURED_EXIT" = 10 ] || { _fail "exit" "esperado 10 (cancelado), obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "execucao 00c nao concluida: feature-00c:opena (status em_andamento, etapa briefing)" || return 1
+  assert_stderr_contains "aborte-a antes" || return 1
+  [ -d "$_wt" ] || { _fail "worktree" "removida apesar do cancel"; return 1; }
+  [ "$(cksum < "$_sd/state.json")" = "$_before" ] \
+    || { _fail "state" "state.json alterado pela checagem"; return 1; }
+}
+
+scenario_end_execucao_em_andamento_aceita_e_preserva_status() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-b" openb || return 1
+  _e318_init_state "$_wt/.claude/feature-00c-state/openb" json || return 1
+  capture sh -c "echo y | (cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end openb)"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  [ ! -d "$_wt" ] || { _fail "worktree" "ainda existe apos accept"; return 1; }
+  # O `end` so avisa: o state preservado mantem o status que tinha.
+  _st=$(sh "$_E318_RW" get --state-dir "$_src/.claude/feature-00c-state/openb" --field '.execution.status' 2>/dev/null)
+  [ "$_st" = "em_andamento" ] \
+    || { _fail "state" "status do state preservado: esperado em_andamento, obtido '$_st'"; return 1; }
+}
+
+scenario_end_execucao_aguardando_humano_em_sqlite_avisa() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  command -v sqlite3 >/dev/null 2>&1 || { printf '# skip: sqlite3 indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-c" openc || return 1
+  _sd="$_wt/.claude/agente-00c-state"
+  _e318_init_state "$_sd" sqlite || return 1
+  [ -f "$_sd/state.db" ] || { _fail "fixture" "init nao gerou state.db"; return 1; }
+  sh "$_E318_RW" set --state-dir "$_sd" --field '.execution.status' \
+    --value '"aguardando_humano"' >/dev/null 2>&1 \
+    || { _fail "fixture" "set aguardando_humano falhou"; return 1; }
+  capture sh -c "echo n | (cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end openc)"
+  [ "$_CAPTURED_EXIT" = 10 ] || { _fail "exit" "esperado 10 (cancelado), obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "execucao 00c nao concluida: agente-00c (status aguardando_humano, etapa briefing)" || return 1
+  [ -d "$_wt" ] || { _fail "worktree" "removida apesar do cancel"; return 1; }
+}
+
+scenario_end_execucao_concluida_nao_avisa_nem_pergunta() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-d" doned || return 1
+  _sd="$_wt/.claude/feature-00c-state/doned"
+  _e318_init_state "$_sd" json || return 1
+  sh "$_E318_RW" set --state-dir "$_sd" --field '.execution.status' \
+    --value '"concluida"' >/dev/null 2>&1 \
+    || { _fail "fixture" "set concluida falhou"; return 1; }
+  # stdin vazio: se houvesse prompt, o `end` sairia com 10.
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end doned </dev/null"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  case "$_CAPTURED_STDERR" in
+    *"nao concluida"*|*"nao verificado"*)
+      _fail "aviso" "execucao concluida nao deveria gerar aviso: $_CAPTURED_STDERR"; return 1 ;;
+  esac
+  [ ! -d "$_wt" ] || { _fail "worktree" "ainda existe apos end"; return 1; }
+}
+
+scenario_end_force_avisa_execucao_aberta_sem_prompt() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-e" opene || return 1
+  _e318_init_state "$_wt/.claude/feature-00c-state/opene" json || return 1
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end opene --force </dev/null"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "execucao 00c nao concluida: feature-00c:opene" || return 1
+  [ ! -d "$_wt" ] || { _fail "worktree" "nao removida com --force"; return 1; }
+}
+
+scenario_end_discard_state_com_execucao_aberta_omite_orientacao_de_preservacao() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  _e318_setup "$TMPDIR_TEST/repo-e318-f" openf || return 1
+  _e318_init_state "$_wt/.claude/feature-00c-state/openf" json || return 1
+  capture sh -c "echo y | (cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end openf --discard-state)"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "execucao 00c nao concluida: feature-00c:openf" || return 1
+  assert_stderr_contains "DESCARTADOS" || return 1
+  case "$_CAPTURED_STDERR" in
+    *"o state e preservado"*)
+      _fail "aviso" "com --discard-state o state nao e preservado: $_CAPTURED_STDERR"; return 1 ;;
+  esac
+}
+
+scenario_end_status_ilegivel_avisa_e_segue_sem_prompt() {
+  _e318_setup "$TMPDIR_TEST/repo-e318-g" badg || return 1
+  mkdir -p "$_wt/.claude/feature-00c-state/badg"
+  echo "isto nao e um banco" > "$_wt/.claude/feature-00c-state/badg/state.db"
+  capture sh -c "cd '$_src' && CSTK_LIB='$CSTK_LIB' sh '$CSTK_BIN' session end badg </dev/null"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "status da execucao feature-00c:badg nao verificado (state ilegivel)" || return 1
+  [ ! -d "$_wt" ] || { _fail "worktree" "ainda existe apos end"; return 1; }
+  # A preservacao segue fail-closed e independente da leitura do status.
+  [ -f "$_src/.claude/feature-00c-state/badg/state.db" ] \
+    || { _fail "state" "state nao preservado"; return 1; }
+}
+
+scenario_end_sem_state_rw_avisa_e_segue_sem_prompt() {
+  _e318_have_jq || { printf '# skip: jq indisponivel\n'; return 0; }
+  if command -v state-rw.sh >/dev/null 2>&1; then
+    printf '# skip: state-rw.sh no PATH, nao da para simular ausencia\n'
+    return 0
+  fi
+  _e318_setup "$TMPDIR_TEST/repo-e318-h" openh || return 1
+  _e318_init_state "$_wt/.claude/feature-00c-state/openh" json || return 1
+  # CLI copiado para fora da arvore do repo + HOME vazio: nenhuma das 3
+  # camadas do resolvedor acha o state-rw.sh.
+  mkdir -p "$TMPDIR_TEST/iso-e318" "$TMPDIR_TEST/home-e318-empty"
+  cp -R "$REPO_ROOT/cli" "$TMPDIR_TEST/iso-e318/cli"
+  capture sh -c "cd '$_src' && HOME='$TMPDIR_TEST/home-e318-empty' CSTK_LIB='$TMPDIR_TEST/iso-e318/cli/lib' sh '$TMPDIR_TEST/iso-e318/cli/cstk' session end openh </dev/null"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT; $_CAPTURED_STDERR"; return 1; }
+  assert_stderr_contains "status da execucao feature-00c:openh nao verificado (state-rw.sh nao encontrado)" || return 1
+  [ ! -d "$_wt" ] || { _fail "worktree" "ainda existe apos end"; return 1; }
+}
+
 # ==== Restauracao de state 00c no `start` (issue #244) ====
 
 # Fixture: checkout principal com state preservado da feature `reo` (como

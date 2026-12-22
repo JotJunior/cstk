@@ -393,7 +393,8 @@ pai (`agente-00c.md` §6.ter / resume §9.ter) computa a *fronteira* — entrada
 Verificado empiricamente (dec-037 da feature): uma sessão Claude Code ociosa
 há 13 h acordou ao receber `SendMessage` e respondeu em ~30 s sem intervenção
 humana. Kill switch: `tmux kill-pane -t <pane_id>` + `cstk session end
-<short>`. Via manual de verificação: `cstk session list`,
+<short>` (a filha morta deixa a execução não concluída, então o `end` avisa e
+pede confirmação; sem terminal interativo, isso exige `--force`). Via manual de verificação: `cstk session list`,
 `roadmap-status.sh --json`, `tmux list-panes -a` (§6.bis).
 
 Para relançar uma filha (sessão morta, pane fechado, worktree recriada com
