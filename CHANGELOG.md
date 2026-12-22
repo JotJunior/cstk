@@ -5,6 +5,59 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.37.2] - 2026-12-22
+
+A regra de package-manager do `bash-guard.sh` so casava
+`npm|pnpm|yarn|pip|pip3|gem|brew` com `install|ci|add|update|upgrade`, mais
+`go|cargo install`. De 19 comandos medidos, 13 passavam sem wrapper de
+container em execucao 00c, entre eles `npx <pacote>` e `pnpm dlx <pacote>`,
+que baixam e executam codigo de pacote na hora.
+
+### Fixed
+
+- **Install no host cobre os gerenciadores que faltavam (#315).** Entram na
+  `categoria=package-manager`: `uv add|sync`, `uv pip sync`,
+  `uv tool install|upgrade`, `poetry add|install|update|sync`,
+  `pipx install|upgrade|inject`,
+  `composer [global] require|install|update|create-project`,
+  `bundle install|update|add`, `bun install|add|update`, `yarn` sem subcomando
+  (equivale a `yarn install`) e o alias `up`. O wrapper `docker exec/run` no
+  mesmo segmento segue liberando.
+- **Categoria nova `package-exec` para execucao direta de pacote remoto
+  (#315).**
+  - `npx`, `npm exec` e `npm x` passam so com `--no` (ou o legado
+    `--no-install`) logo apos o comando: sem TTY o npm assume `--yes` e
+    instala o que faltar; com `--no` ele cancela com exit 1;
+  - `bunx` e `bun x` passam so com `--no-install`;
+  - `pnpm dlx`, `yarn dlx`, `uvx`, `uv tool run`, `pipx run`,
+    `<gerenciador> create`, `npm init <pacote>` e `go run <pkg>@<versao>` sao
+    sempre bloqueados no host;
+  - a regra ancora na posicao de comando do segmento: texto que so cita o
+    comando (`--evidencia "npx tsc --noEmit: ..."`, mensagem de commit) nao
+    bloqueia.
+- **Fora da regra, de proposito:** `go get`, `go mod tidy` e `cargo add`, que
+  resolvem versao, baixam fonte ou editam o manifest sem instalar.
+
+### Changed
+
+- **Sondas com `npx --no`.** `execute-task` (Etapa 0 e Etapa 7),
+  `e2e-integration-flow` (`SKILL.md` e `references/playwright-patterns.md`) e
+  `agente-00c-orchestrator` passam a citar `npx --no tsc`, `npx --no vitest` e
+  `npx --no playwright`, a forma que o guard libera.
+
+### Tests
+
+- 10 cenarios novos em `tests/test_bash-guard.sh` (`scenario_pkg_*`); tres
+  linhas do orquestrador registradas em
+  `tests/fixtures/orchestrator-slim/rewritten-lines.tsv`.
+
+### Limitacoes conhecidas
+
+- Flag entre o gerenciador e o subcomando (`npm --prefix x install`) nao e
+  casada; `uv run` sincroniza o ambiente do projeto por conta propria e nao e
+  bloqueado; `go run` com flag de valor separado antes do pacote
+  (`-tags x pkg@v`) nao e casado.
+
 ## [10.37.1] - 2026-12-21
 
 Uma filha de leva paralela relancada com `/feature-00c-resume` subia sem o
@@ -10196,6 +10249,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.37.2]: https://github.com/JotJunior/cstk/releases/tag/v10.37.2
 [10.37.1]: https://github.com/JotJunior/cstk/releases/tag/v10.37.1
 [10.37.0]: https://github.com/JotJunior/cstk/releases/tag/v10.37.0
 [10.36.0]: https://github.com/JotJunior/cstk/releases/tag/v10.36.0
