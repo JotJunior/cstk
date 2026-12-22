@@ -24,3 +24,6 @@ feature	execucao apresenta um `session_id` de capacidade E (b) a tool	issue #234
 feature	outra execucao concorrente) — roteamento por token de capacidade, nunca	issue #234: session_id vira seletor nao-secreto (token nunca passa pelo LLM; auto mode nega a leitura como Credential Materialization)
 feature	por precedencia de ambiente.	issue #234: session_id vira seletor nao-secreto (token nunca passa pelo LLM; auto mode nega a leitura como Credential Materialization)
 feature	supre a outra.	issue #234: session_id vira seletor nao-secreto (token nunca passa pelo LLM; auto mode nega a leitura como Credential Materialization)
+root	| Erro de tipo TS | `npx tsc --noEmit 2>&1 \| head -20` |	issue #315: npx sem --no passa a ser bloqueado pelo bash-guard (sem TTY o npm assume --yes); as sondas usam npx --no
+root	| Comportamento runtime | `npx vitest run -t '<descricao>'` ou `pytest -k '<nome>'` |	issue #315: npx sem --no passa a ser bloqueado pelo bash-guard (sem TTY o npm assume --yes); as sondas usam npx --no
+root	--evidencia "npx tsc --noEmit: src/foo.ts:12 error TS2322 'string' is not assignable to type 'number'"	issue #315: npx sem --no passa a ser bloqueado pelo bash-guard (sem TTY o npm assume --yes); as sondas usam npx --no

@@ -1190,8 +1190,8 @@ nunca publique o dado.
 
 | Tipo da afirmacao | Sonda empirica |
 |-------------------|----------------|
-| Erro de tipo TS | `npx tsc --noEmit 2>&1 \| head -20` |
-| Comportamento runtime | `npx vitest run -t '<descricao>'` ou `pytest -k '<nome>'` |
+| Erro de tipo TS | `npx --no tsc --noEmit 2>&1 \| head -20` |
+| Comportamento runtime | `npx --no vitest run -t '<descricao>'` ou `pytest -k '<nome>'` |
 | Presenca de simbolo | `grep -rn '<sintaxe>' src/` |
 | Forma de modulo NPM | inspecionar `node_modules/<pkg>/package.json` |
 | Forma de payload | requisicao real (nao mock/fixture) |
@@ -1207,7 +1207,7 @@ state-decisions.sh register --state-dir <SD> \
   --opcoes '["Manter tipo","Trocar tipo"]' --escolha "Trocar tipo" \
   --justificativa "tsc indica TS2322 explicitamente" \
   --score 3 \
-  --evidencia "npx tsc --noEmit: src/foo.ts:12 error TS2322 'string' is not assignable to type 'number'"
+  --evidencia "npx --no tsc --noEmit: src/foo.ts:12 error TS2322 'string' is not assignable to type 'number'"
 ```
 
 Score 2 = "decide sem clarificar PORQUE briefing/constitution/stack-sugerida
