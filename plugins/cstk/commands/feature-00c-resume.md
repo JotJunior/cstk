@@ -77,6 +77,27 @@ no resultado ao operador a linha `Onda agendada nao disparou:
 que o criou; ao fechar o terminal, reabra com \`claude --resume\` ou rode
 /feature-00c-resume <short>`. Qualquer outro valor: nada a dizer.
 
+### 2.ter Telemetria desta sessao (read-only, best-effort — issue #312)
+
+A sessao que retoma pode nao ser a que iniciou a execucao. Filha de leva
+paralela relancada a mao num pane de tmux roda num `sh -c` nao-interativo:
+a funcao `claude()` do rc nao existe la, o processo sobe sem exporter e
+TODA onda seguinte fecha com `otel_usage` null (`otel_absent_reason:
+sem-snapshot`), sem aviso (caso real: 18 ondas). Rode o mesmo diagnostico
+do `/feature-00c`:
+
+```bash
+OT_OUT=$(otel-usage.sh preflight 2>&1) || :
+```
+
+Nunca condiciona a retomada. Se `$OT_OUT` trouxer `status=port-conflict` ou
+`status=exporter-down`, inclua no resultado ao operador a linha
+`Telemetria: <status> — o consumo desta sessao nao sera medido (otel_usage
+null em toda onda). Relance com o exporter ligado: filha de leva paralela
+via parallel-launch.sh emit --resume; sessao avulsa pela funcao claude() do
+rc num shell interativo`. `ok`/`disabled`/`unverified`: nada a dizer. Em
+status terminal, descarte `$OT_OUT`.
+
 ### 3. Fluxo TOCTOU-safe (ordem CRITICA — research.md Decision 5)
 
 > **Fronteira command↔orquestrador**: o lock e deste command PAI (acquire

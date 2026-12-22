@@ -382,6 +382,13 @@ _is_internal_test() {
       # ser orfao real.
       [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c.md" ] && return 0
       return 1 ;;
+    test_command-resume-otel-preflight.sh)
+      # Smoke textual (issue #312): otel-usage.sh preflight nos 2 resumes,
+      # best-effort e antes do spawn do orquestrador. Assert no .md (o
+      # subcomando e coberto por test_otel-usage.sh) — existence-guarded ao
+      # command portador.
+      [ -f "$REPO_ROOT/plugins/cstk/commands/feature-00c-resume.md" ] && return 0
+      return 1 ;;
     test_command-cstk-index-hook.sh)
       # Smoke textual sobre os 4 commands pai (regeneracao automatica de
       # docs/README.md, feature cstk-index FASE 6). Assert no .md, nao em um

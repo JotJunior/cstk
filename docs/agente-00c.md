@@ -391,6 +391,18 @@ intervention. Kill switch: `tmux kill-pane -t <pane_id>` + `cstk session end
 <short>`. Manual verification path: `cstk session list`,
 `roadmap-status.sh --json`, `tmux list-panes -a` (§6.bis).
 
+To relaunch a child (dead session, closed pane, worktree recreated with
+`cstk session start --reset`), close the old pane and compose the line with
+`parallel-launch.sh emit --resume --repo <repo> --feature <short>
+[--answer "<reply to the pending block>"]`. It prints only the launch line
+with `/feature-00c-resume`, the same telemetry `env` prefix and
+`CSTK_COORDINATOR_NAME`. A hand-typed `claude ... /feature-00c-resume` line
+in a tmux pane starts without the OTel exporter, because tmux runs it in a
+non-interactive shell where the rc `claude()` function does not exist; every
+later wave then closes with `otel_usage` null (issue #312). Both resume
+commands now run `otel-usage.sh preflight` and report `port-conflict` or
+`exporter-down` to the operator.
+
 When closing a wave's worktrees, `.claude/` is gitignored — the child
 execution's `state.db`/`state.json` (rounds, backups, report,
 `enforcement-log.jsonl`) never reaches the main branch through the PR merge.
