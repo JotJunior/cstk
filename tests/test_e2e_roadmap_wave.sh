@@ -195,6 +195,14 @@ printf '# Tasks %s\n\n- [x] T001 implementacao concluida (e2e stub)\n' "$short" 
 git add "docs/specs/$short"
 git commit -q -m "feat($short): specs concluidas (e2e stub)"
 
+# Promocao terminal ANTES da notificacao, como o command real: em
+# feature-00c.md §5.quater o `outcome` do payload e o proprio
+# `.execution.status` final. Sem isso o state ficaria em `em_andamento` e o
+# `session end` da coordenadora pediria confirmacao (issue #318).
+sh "$E2E_RUNTIME_DIR/state-rw.sh" set --state-dir "$sd" \
+  --field '.execution.status' --value '"concluida"' \
+  --field '.execution.finished_at' --value "\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"" >/dev/null
+
 printf '[cstk-parallel] feature=%s outcome=concluida repo=%s\n' \
   "$short" "$E2E_REPO_NAME" >> "$E2E_MAILBOX"
 : > "$E2E_MARKER_DIR/$short.done"

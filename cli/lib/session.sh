@@ -116,7 +116,9 @@ SUBCOMANDOS:
            --json: array JSON em camelCase (script-friendly).
 
   end      Remove worktree + branch local com guards (prompts para dirty,
-           commits nao pushados, PR aberto). --force pula prompts.
+           commits nao pushados, PR aberto, execucao 00c nao concluida na
+           worktree). --force pula prompts; a execucao nao concluida
+           continua sendo avisada. Status ilegivel so gera aviso.
            Antes da remocao, PRESERVA os artefatos 00c da worktree
            (.claude/feature-00c-state/<short>/ com state.db/state.json,
            agente-00c-state, report, enforcement-log) copiando-os para o
@@ -852,6 +854,108 @@ _session_list() {
   return 0
 }
 
+# ==== Execucao 00c nao concluida no `end` (issue #318) ====
+#
+# Os guards dirty/unpushed/PR nao enxergam a execucao 00c que roda na
+# worktree (`.claude/` e tipicamente gitignored). Remover a worktree com a
+# execucao em `em_andamento`/`aguardando_humano` preserva o state, mas com
+# um status nao terminal cuja worktree e branch deixaram de existir. O `end`
+# AVISA e pede confirmacao; nunca escreve no state e nunca falha por nao
+# conseguir ler o status.
+
+# _session_state_rw_path -> imprime o caminho de state-rw.sh. Mesmo
+# resolvedor de 3 camadas de config.sh/state.sh: (1) PATH; (2) arvore do
+# repo relativa a CSTK_LIB (testes e CI rodam sem runtime em ~/.claude);
+# (3) catalogo instalado.
+_session_state_rw_path() {
+  if command -v state-rw.sh >/dev/null 2>&1; then
+    command -v state-rw.sh
+    return 0
+  fi
+  if [ -n "${CSTK_LIB:-}" ]; then
+    _srp_repo="$CSTK_LIB/../../plugins/cstk/skills/agente-00c-runtime/scripts/state-rw.sh"
+    if [ -f "$_srp_repo" ]; then
+      printf '%s\n' "$_srp_repo"
+      return 0
+    fi
+  fi
+  _srp_default="${HOME:-/tmp}/.claude/skills/agente-00c-runtime/scripts/state-rw.sh"
+  if [ -f "$_srp_default" ]; then
+    printf '%s\n' "$_srp_default"
+    return 0
+  fi
+  return 1
+}
+
+# _session_state_field <state-rw.sh> <state-dir> <campo> -> 1a linha do
+# valor, ou vazio. Leitura quebrada (dependencia ausente, state corrompido)
+# devolve vazio em vez de falhar — o chamador trata vazio como "ilegivel".
+_session_state_field() {
+  _sf_val=$(sh "$1" get --state-dir "$2" --field "$3" 2>/dev/null) || _sf_val=""
+  _sf_val=$(printf '%s\n' "$_sf_val" | sed -n '1p')
+  [ "$_sf_val" = "null" ] && _sf_val=""
+  printf '%s' "$_sf_val"
+}
+
+# _session_open_executions <wt-path> -> uma linha por execucao 00c NAO
+# concluida da worktree, no formato `<rotulo>|<status>|<etapa>`. Rotulo:
+# `agente-00c` ou `feature-00c:<short-name>`. Status lido por
+# `state-rw.sh get`, que serve os dois backends (state.json e state.db).
+# Status ilegivel vira aviso em stderr e fica fora da lista.
+_session_open_executions() {
+  _oe_claude="$1/.claude"
+  [ -d "$_oe_claude" ] || return 0
+  _oe_rw=""
+  _oe_rw_tried=0
+  for _oe_dir in "$_oe_claude/agente-00c-state" "$_oe_claude/feature-00c-state"/*/; do
+    _oe_dir=${_oe_dir%/}
+    [ -f "$_oe_dir/state.json" ] || [ -f "$_oe_dir/state.db" ] || continue
+    case "$_oe_dir" in
+      */feature-00c-state/*) _oe_label="feature-00c:$(basename "$_oe_dir")" ;;
+      *) _oe_label="agente-00c" ;;
+    esac
+    if [ "$_oe_rw_tried" = 0 ]; then
+      _oe_rw_tried=1
+      _oe_rw=$(_session_state_rw_path) || _oe_rw=""
+    fi
+    if [ -z "$_oe_rw" ]; then
+      log_warn "session end: status da execucao $_oe_label nao verificado (state-rw.sh nao encontrado)"
+      continue
+    fi
+    _oe_status=$(_session_state_field "$_oe_rw" "$_oe_dir" '.execution.status')
+    case "$_oe_status" in
+      concluida|abortada) ;;
+      em_andamento|aguardando_humano)
+        _oe_stage=$(_session_state_field "$_oe_rw" "$_oe_dir" '.current_stage')
+        printf '%s|%s|%s\n' "$_oe_label" "$_oe_status" "$_oe_stage"
+        ;;
+      *)
+        log_warn "session end: status da execucao $_oe_label nao verificado (state ilegivel)"
+        ;;
+    esac
+  done
+  return 0
+}
+
+# _session_warn_open_executions <session> <linhas> <discard-state 0|1>
+# Emite 1 aviso por execucao nao concluida (linhas de
+# _session_open_executions). Sem --discard-state, fecha com a orientacao de
+# abortar antes: o state preservado carrega o status nao terminal.
+_session_warn_open_executions() {
+  printf '%s\n' "$2" | while IFS='|' read -r _we_label _we_status _we_stage; do
+    [ -n "$_we_label" ] || continue
+    if [ -n "$_we_stage" ]; then
+      log_warn "session end: '$1' tem execucao 00c nao concluida: $_we_label (status $_we_status, etapa $_we_stage)"
+    else
+      log_warn "session end: '$1' tem execucao 00c nao concluida: $_we_label (status $_we_status)"
+    fi
+  done
+  if [ "$3" = 0 ]; then
+    log_warn "session end: o state e preservado com esse status; se a execucao nao vai continuar, aborte-a antes (/feature-00c-abort ou /agente-00c-abort)"
+  fi
+  return 0
+}
+
 # ==== Subcomando: end ====
 #
 # cstk session end <name> [--force]
@@ -863,8 +967,11 @@ _session_list() {
 #   3. Detecta dirty (mudancas nao commitadas)
 #   4. Detecta unpushed_commits (commits a frente de origin/<branch>)
 #   5. Detecta PR aberto via gh (opcional — pula se gh ausente/unauth, FR-005)
-#   6. Se --force NAO passado E (dirty OR unpushed > 0 OR PR aberto):
-#      prompt interativo; cancelar = exit 10
+#   5b. Detecta execucao 00c nao concluida na worktree (issue #318;
+#       best-effort — status ilegivel so avisa)
+#   6. Se --force NAO passado E (dirty OR unpushed > 0 OR PR aberto OR
+#      execucao 00c nao concluida): prompt interativo; cancelar = exit 10.
+#      Com --force a execucao nao concluida ainda e avisada, sem prompt.
 #   7. Preserva artefatos 00c da worktree (.claude/feature-00c-state/*,
 #      agente-00c-state, report, enforcement-log) copiando para o .claude/
 #      do checkout principal ANTES da remocao. Fail-closed: falha de copia
@@ -1102,19 +1209,32 @@ _session_end() {
     log_warn "PR check pulado: gh ausente/unauth"
   fi
 
+  # Execucao 00c nao concluida na worktree (issue #318). Leitura
+  # best-effort: nada aqui falha o `end` nem escreve no state.
+  _open_execs=""
+  if [ -d "$_wt_path" ]; then
+    _open_execs=$(_session_open_executions "$_wt_path") || _open_execs=""
+  fi
+
   # Prompt se ha qualquer warning (e nao --force)
   if [ "$_force" = 0 ] \
-     && { [ "$_dirty_count" -gt 0 ] || [ "$_unpushed" -gt 0 ] || [ "$_pr_open" = 1 ]; }; then
+     && { [ "$_dirty_count" -gt 0 ] || [ "$_unpushed" -gt 0 ] || [ "$_pr_open" = 1 ] \
+          || [ -n "$_open_execs" ]; }; then
     [ "$_dirty_count" -gt 0 ] \
       && log_warn "session end: '$_name' tem $_dirty_count arquivo(s) modificado(s) nao commitado(s)"
     [ "$_unpushed" -gt 0 ] \
       && log_warn "session end: '$_name' tem $_unpushed commit(s) nao pushado(s) para origin/$_wt_branch"
     [ "$_pr_open" = 1 ] \
       && log_warn "session end: PR ainda OPEN no GitHub ($_pr_url)"
+    [ -n "$_open_execs" ] \
+      && _session_warn_open_executions "$_name" "$_open_execs" "$_discard_state"
     _session_prompt_yn "Confirmar remocao? [y/N]:" || {
       log_error "session end: cancelado pelo usuario"
       return "$CSTK_SESSION_EXIT_CANCELLED"
     }
+  elif [ -n "$_open_execs" ]; then
+    # --force pula o prompt, mas a execucao aberta continua sendo avisada.
+    _session_warn_open_executions "$_name" "$_open_execs" "$_discard_state"
   fi
 
   # Preservar artefatos 00c ANTES da remocao (fail-closed). --discard-state

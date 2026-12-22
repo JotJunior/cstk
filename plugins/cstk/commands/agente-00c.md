@@ -1179,7 +1179,9 @@ tmux list-panes -a                                 # panes vivos (so quando lanc
 Interpretacao: worktree presente + status `em-andamento` + nenhuma
 notificacao recebida => filha possivelmente morta abruptamente. Kill switch
 trivial se necessario: `tmux kill-pane -t <pane_id>` + `cstk session end
-<SHORT>`. Esta via manual funciona independentemente de o wake-up automatico
+<SHORT>`. A filha morta deixa a execucao nao concluida: o `end` avisa e pede
+confirmacao (issue #318) — rodado por esta sessao, sem terminal interativo,
+isso exige `--force`. Esta via manual funciona independentemente de o wake-up automatico
 ter disparado ou nao (FR-013) — nao depende do resultado do experimento da
 FASE 0.
 

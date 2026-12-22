@@ -22,7 +22,7 @@ cstk session list
 # Abrir PR via gh (idempotente)
 cstk session pr iniciacao-membro
 
-# Encerrar sessão (com guards para dirty/unpushed/PR aberto)
+# Encerrar sessão (com guards para dirty/unpushed/PR aberto/execução 00c não concluída)
 cstk session end iniciacao-membro
 # Ou forçar sem prompts:
 cstk session end iniciacao-membro --force
@@ -41,7 +41,13 @@ cstk session end iniciacao-membro --force
 - `list [--json]` — tabela com `NAME BRANCH IDLE STATUS PATH`; marcadores
   combináveis `CURRENT,*,STALE`
 - `end <name> [--force] [--discard-state]` — remove worktree + branch local;
-  prompt se há mudanças não commitadas, commits não pushados ou PR aberto.
+  prompt se há mudanças não commitadas, commits não pushados, PR aberto ou
+  execução 00c não concluída na worktree (`em_andamento` ou
+  `aguardando_humano`; o aviso cita a execução, o status e a etapa
+  corrente). `--force` pula o prompt, mas o aviso de execução não concluída
+  continua saindo. O `end` nunca escreve no state: se a execução não vai
+  continuar, aborte-a antes (`/feature-00c-abort`, `/agente-00c-abort`).
+  Status que não pode ser lido gera só um aviso.
   Antes, copia o state 00c da worktree para o checkout principal (colisão vai
   para `.claude/session-state-backup/<name>/`, exceto o state restaurado pelo
   `start` cujo original não mudou no checkout principal: esse é substituído,

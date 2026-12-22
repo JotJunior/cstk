@@ -388,7 +388,9 @@ from a `status` field in the roadmap — and offers a **parallel wave**:
 Empirically verified (dec-037 of the feature): an idle Claude Code session
 (13 h idle) woke up on `SendMessage` and answered in ~30 s without human
 intervention. Kill switch: `tmux kill-pane -t <pane_id>` + `cstk session end
-<short>`. Manual verification path: `cstk session list`,
+<short>` (a killed child leaves its execution unfinished, so `end` warns and
+asks for confirmation; without an interactive terminal that takes `--force`).
+Manual verification path: `cstk session list`,
 `roadmap-status.sh --json`, `tmux list-panes -a` (§6.bis).
 
 To relaunch a child (dead session, closed pane, worktree recreated with
