@@ -2,6 +2,7 @@
 name: security-finding-verifier
 description: 'Subagente READ-ONLY: recebe UM achado bloqueante (confirmed, critical/high) do gate owasp-security e tenta refuta-lo com contexto novo, relendo os artefatos e as fontes. Devolve upheld | refuted | undetermined com evidencia literal. NAO corrige nada. Invocado pelos orquestradores agente-00c/feature-00c antes de o achado virar BloqueioHumano.'
 model: opus
+effort: high
 tools: Read, Grep, Glob
 ---
 

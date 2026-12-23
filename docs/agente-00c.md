@@ -256,6 +256,50 @@ that ran a skill and then spawned children got sonnet for the child without
 `model=` (it inherits the parent's model, not the session's) and haiku for the
 child with `model=haiku`.
 
+### Effort level of the verifier subagents
+
+The two checking subagents declare `effort` in their frontmatter (issue #323):
+`security-finding-verifier` (`model: opus`) runs at `high` and
+`data-veracity-verifier` (`model: sonnet`) at `medium`.
+
+**Why.** Without the field, the level a verifier runs at depends on the session
+and on the machine. On the main conversation's model it follows the level
+picked in the session. On another model it uses the level saved for that model
+or the model's default, which is `medium` on Opus 5.5 and later and on Sonnet
+5.5 and later. A checked `refuted` from `security-finding-verifier` unblocks a
+`critical` or `high` finding of the `owasp-security` gate, so the depth of that
+check is fixed at `high`. The `medium` on `data-veracity-verifier` pins the
+model's default; `medium` and `high` have not been compared on the same
+artifacts yet.
+
+**Precedence**, highest first:
+
+1. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable. It **prevails over the
+   frontmatter**: a shell that exports it runs both verifiers at that level.
+2. The `effort` parameter passed on the spawn (Claude Code 2.1.292 or later).
+3. The `effort` field of the agent's frontmatter (accepted in plugin agents
+   since Claude Code 2.1.78).
+
+A `maxEffortLevel` setting or an organization effort cap still limits the
+effective level. A subagent with no field and no parameter falls back, in
+order, to `CLAUDE_CODE_EFFORT_LEVEL`, to the `effort` of the subagent that
+spawned it, to `CLAUDE_CODE_SUBAGENT_EFFORT`, and only then to the session or
+model rule above. `CLAUDE_CODE_SUBAGENT_EFFORT` therefore does not override the
+frontmatter. Sources: the Claude Code pages on
+[subagents](https://code.claude.com/docs/en/sub-agents#choose-an-effort-level)
+and [model configuration](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+
+Checked on Claude Code 2.1.357 (2026-12-23) with the two agent files loaded as
+plugin agents and a Sonnet session started with `--effort low`. The level is
+the `effort.level` field that a `PreToolUse` hook received inside each
+subagent:
+
+| Run | `security-finding-verifier` | `data-veracity-verifier` |
+|-----|-----------------------------|--------------------------|
+| With the field, no `CLAUDE_CODE_EFFORT_LEVEL` | `high` | `medium` |
+| Field removed, no `CLAUDE_CODE_EFFORT_LEVEL` | `medium` | `low` |
+| With the field, `CLAUDE_CODE_EFFORT_LEVEL=low` | `low` | `low` |
+
 Specs: [`specs/_archived/model-routing-por-onda/`](./specs/_archived/model-routing-por-onda/)
 (current mechanism) and
 [`specs/_archived/agente-00c-model-routing/`](./specs/_archived/agente-00c-model-routing/)
