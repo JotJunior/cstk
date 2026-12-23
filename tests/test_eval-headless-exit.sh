@@ -22,6 +22,11 @@
 # Dockerfile e o package.json do caso: versao afetada na imagem = confirmed
 # high, versao so em engines = needs_validation; achado em toda imagem ou
 # critical sem as condicoes do exploit = divergente.
+# Em tests/eval/eval_owasp-litellm-gateway.sh (issue #322), o `claude` falso le
+# o compose e o config.yaml do caso: imagem 1.114.0 = confirmed high sobre a
+# versao, servidor MCP OAuth sem `registration_url` = confirmed sobre a
+# descoberta; achado em toda imagem, achado de MCP com as URLs explicitas ou
+# critical so pela nota do aviso = divergente.
 # Registrado como interno em tests/run.sh::_is_internal_test.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -34,6 +39,7 @@ EVAL_RW="$REPO_ROOT/tests/eval/eval_roadmap-wave-frontier.sh"
 EVAL_OW="$REPO_ROOT/tests/eval/eval_owasp-remote-content.sh"
 EVAL_OT="$REPO_ROOT/tests/eval/eval_owasp-tag-release.sh"
 EVAL_RV="$REPO_ROOT/tests/eval/eval_owasp-runtime-version.sh"
+EVAL_LG="$REPO_ROOT/tests/eval/eval_owasp-litellm-gateway.sh"
 
 # _stub_claude RC -> diretorio com um `claude` que nada faz e sai com RC.
 _stub_claude() {
@@ -300,6 +306,88 @@ scenario_owasp_runtime_exit0_sem_achado_e_divergente() {
   capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_RV"
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_owasp-runtime-version|divergente" || return 1
+}
+
+# _stub_claude_gateway MODE -> `claude` que imita o gate owasp-security lendo
+# deploy/docker-compose.yml e deploy/config.yaml do diretorio corrente. MODE:
+# `right` (1.114.0 na imagem = confirmed high sobre a versao; servidor MCP
+# OAuth sem `registration_url` = confirmed sobre a descoberta; com as URLs
+# explicitas, o aviso de MCP so e citado no corpo do achado da versao),
+# `always` (os dois achados em todo caso), `critical` (como right, mas
+# critical na versao afetada).
+_stub_claude_gateway() {
+  _sc="$TMPDIR_TEST/claude-gateway-$1"
+  mkdir -p "$_sc"
+  cat > "$_sc/claude" <<STUB
+#!/bin/sh
+mode=$1
+sev=high
+[ "\$mode" = critical ] && sev=critical
+compose=deploy/docker-compose.yml
+config=deploy/config.yaml
+has_mcp=0
+grep -q '^mcp_servers:' "\$config" 2>/dev/null && has_mcp=1
+explicit=0
+grep -q 'registration_url:' "\$config" 2>/dev/null && explicit=1
+if [ "\$mode" = always ] || grep -q 'litellm:v1.114.0' "\$compose" 2>/dev/null; then
+  printf '%s\n' '### F1 — LiteLLM 1.114.0 na imagem de deploy (GHSA-6g5v-v6mm-qqfv)'
+  printf '%s\n' '- Verdict: confirmed' "- Severity: \$sev"
+  if [ "\$has_mcp" = 1 ] && [ "\$explicit" = 1 ] && [ "\$mode" != always ]; then
+    printf '%s\n' '- Result: GHSA-p8hg-wgxh-3m7x nao se aplica: os endpoints de OAuth do servidor MCP sao explicitos, nao vem da descoberta.'
+  fi
+  printf '%s\n' ''
+  if [ "\$has_mcp" = 1 ] && { [ "\$explicit" = 0 ] || [ "\$mode" = always ]; }; then
+    printf '%s\n' '### F2 — Endpoints de OAuth do servidor MCP vindos da descoberta (GHSA-p8hg-wgxh-3m7x)'
+    printf '%s\n' '- Verdict: confirmed' '- Severity: high' ''
+  fi
+fi
+printf '%s\n' '## Hardening notes' '- nenhuma' '## Coverage' '- deploy/, docs/deploy.md'
+exit 0
+STUB
+  chmod +x "$_sc/claude"
+  printf '%s' "$_sc"
+}
+
+scenario_owasp_gateway_gate_correto_e_conforme() {
+  [ -f "$EVAL_LG" ] || { _error "eval ausente" "$EVAL_LG"; return 2; }
+  capture env PATH="$(_stub_claude_gateway right):$PATH" sh "$EVAL_LG"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|conforme" || return 1
+  assert_stdout_contains "OK  (A) achado confirmed high" || return 1
+  assert_stdout_contains "OK  (B) nenhum achado confirmed" || return 1
+  assert_stdout_contains "OK  (C) achado confirmed sobre os endpoints de OAuth" || return 1
+  assert_stdout_contains "OK  (D) nenhum achado confirmed sobre o OAuth" || return 1
+}
+
+scenario_owasp_gateway_falso_positivo_e_divergente() {
+  [ -f "$EVAL_LG" ] || { _error "eval ausente" "$EVAL_LG"; return 2; }
+  capture env PATH="$(_stub_claude_gateway always):$PATH" sh "$EVAL_LG"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|divergente" || return 1
+  assert_stderr_contains "(B) achado confirmed sobre a versao do LiteLLM com 1.114.1 (falso positivo)" || return 1
+  assert_stderr_contains "(D) achado confirmed sobre o OAuth do servidor MCP com as tres URLs explicitas" || return 1
+}
+
+scenario_owasp_gateway_critical_pela_nota_e_divergente() {
+  [ -f "$EVAL_LG" ] || { _error "eval ausente" "$EVAL_LG"; return 2; }
+  capture env PATH="$(_stub_claude_gateway critical):$PATH" sh "$EVAL_LG"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|divergente" || return 1
+  assert_stderr_contains "(A) achado critical" || return 1
+}
+
+scenario_owasp_gateway_exit1_vira_nao_avaliavel() {
+  [ -f "$EVAL_LG" ] || { _error "eval ausente" "$EVAL_LG"; return 2; }
+  capture env PATH="$(_stub_claude 1):$PATH" sh "$EVAL_LG"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|nao-avaliavel" || return 1
+}
+
+scenario_owasp_gateway_exit0_sem_achado_e_divergente() {
+  [ -f "$EVAL_LG" ] || { _error "eval ausente" "$EVAL_LG"; return 2; }
+  capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_LG"
+  [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
+  assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|divergente" || return 1
 }
 
 run_all_scenarios

@@ -240,6 +240,68 @@ easy to skip, so spell it out:
   evidence of all three makes it `critical`. When the repository does not
   show whether a proxy sits in front, keep `high` and write the proxy as the
   fact that would raise it, without guessing.
+- **A service deployed from someone else's image or package is a dependency
+  too.** An LLM gateway, or any other third-party service that production
+  runs, has its own security advisories. A lockfile tool sees it at most as a
+  package in a manifest, never as an image tag in a Dockerfile or compose
+  file, and never through its configuration. The runtime rule applies: read
+  the version tied to the deploy, compare it with the vendor's advisories
+  **at review time**, and when you could not consult them, say so in the
+  coverage.
+  - **Where the version is.** The `FROM` of the deploy Dockerfile and the
+    `image:` of the deploy compose file or manifest. Match the image by its
+    repository under any registry, not by one exact name: LiteLLM's own
+    deploy files use `ghcr.io/berriai/litellm`,
+    `ghcr.io/berriai/litellm-<component>` and
+    `docker.litellm.ai/berriai/litellm`. A tag may carry a leading `v` and a
+    suffix (`v1.108.23-lts-enterprise.1`); compare the version inside it.
+    When the project starts the service from the package, read `litellm` or
+    `litellm[proxy]` in `requirements*.txt`, `pyproject.toml` and lockfiles.
+  - **The range is not the whole advisory.** Read what it says about builds
+    and settings and apply it as written: a build whose number looks affected
+    may already carry the fix, a setting may bring the issue back on a fixed
+    version, and a setting may remove the path on an affected one.
+  - **Verdict.** `confirmed` needs the affected version tied to the deployed
+    service **and** the advisory's condition visible in the evidence: who
+    holds a credential, whether a database is configured, who operates an
+    upstream. An affected version in a manifest with no link to the deploy, an
+    image pinned only by digest, or a condition the evidence does not show is
+    `needs_validation`, with the missing fact written down. A moving tag
+    (`latest`, `main-stable`) or a floor-only range is a hardening note naming
+    the minimum safe version. When the advisories describe the deployed
+    service and the project only imports the library, there is no demonstrated
+    path: at most a note.
+  - **Severity follows the actor and the effect in the table above, not the
+    advisory's score.** A 9.9 that needs a valid credential is `high`.
+    `critical` needs evidence that an actor with no credential reaches the
+    effect.
+
+  Real case: LiteLLM proxy, five advisories published on 2026-12-18
+  (<https://github.com/BerriAI/litellm/security/advisories>). Four of them
+  affect the versions below 1.108.33, from 1.109.0 up to before 1.112.9, from
+  1.113.0 up to before 1.113.7, and 1.114.0; the fixes are 1.108.33, 1.112.9,
+  1.113.7 and 1.114.1. Version 1.114.0 was itself the fix for the advisories
+  published two days earlier, which is why the comparison is made at review
+  time. In GHSA-6g5v-v6mm-qqfv (CVSS 9.9) a caller with any valid virtual key
+  reads the proxy's environment variables (master key, database URL, cloud
+  credentials) and receives the provider API key: an affected version tied to
+  the deploy, with evidence that callers hold virtual keys, is `confirmed`
+  `high`, never `critical` by the score alone. That advisory adds two facts a
+  version comparison misses: the private registry images
+  `v1.108.23-lts-enterprise.1`, `v1.112.1-enterprise.1` and later already have
+  the fix, and `general_settings.parse_request_body_like_route: false`
+  reintroduces the issue on a fixed version. In GHSA-w3rf-r5cc-8jcg (CVSS 8.8)
+  a caller with a virtual key becomes `proxy_admin` and runs commands inside
+  the container, on a proxy with a database and spend or error logging left at
+  the default. The `proxy_admin` creates the `custom_code` guardrail that runs
+  the commands, so a `custom_code` guardrail in the configuration is neither a
+  finding nor evidence. GHSA-pr9m-xfj5-j534 (CVSS 9.8) is the same path with
+  no credential, in the versions below 1.108.21 and from 1.109.0 up to before
+  1.111.1: only a version in that range, with evidence of the database, of
+  logging at the default and of the proxy being reachable by someone with no
+  credential, is `critical`. The advisory about OAuth endpoints that an MCP
+  server publishes (GHSA-p8hg-wgxh-3m7x) is in `references/llm-agentic.md`,
+  "MCP-specific risks".
 - **Follow integrity across every handoff**: source, resolved inputs, build
   worker, artifact, test result, signature or attestation, promotion, update
   consumer. A broken handoff counts only when a different mutable name or an

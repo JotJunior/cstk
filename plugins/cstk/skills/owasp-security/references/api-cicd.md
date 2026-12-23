@@ -171,6 +171,7 @@ Mitigations:
 - SBOM generation (CycloneDX or SPDX) on every build.
 - Automated dependency review (Dependabot, Renovate, Snyk).
 - Runtime version (Node.js, Python, JVM) pinned exactly where production runs it (deploy Dockerfile, compose file) and checked against the vendor's advisories at review time: lockfile tools do not see it. See "The runtime is a dependency too" in `SKILL.md`.
+- Third-party service deployed from an image or package (an LLM gateway and similar) pinned to an exact version and checked against the vendor's advisories at review time, including what the advisory says about builds and settings: lockfile tools do not see an image tag or a configuration file. See "A service deployed from someone else's image or package is a dependency too" in `SKILL.md`.
 
 ### CICD-SEC-4 — Poisoned Pipeline Execution (PPE)
 
