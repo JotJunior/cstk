@@ -29,6 +29,16 @@
 #     condicoes do exploit; o apontamento em CICD-SEC-3 e o item do checklist
 #     de requisitos. O caso do gate com Dockerfile e package.json de exemplo e
 #     eval fora do gate: tests/eval/eval_owasp-runtime-version.sh
+#   - servico de terceiro implantado por imagem ou pacote como dependencia
+#     (issue #322, caso LiteLLM, avisos de 18/12/2026): a regra geral sem
+#     tabela de avisos, onde ler a versao (imagem por repositorio em qualquer
+#     registro, pacote), o que o aviso diz alem da faixa (imagens ja
+#     corrigidas, configuracao que reabre a falha), confirmed x
+#     needs_validation x nota de hardening, severidade pelo ator e pelo
+#     efeito; em references/llm-agentic.md, metadados de OAuth do servidor MCP
+#     como entrada nao confiavel e o item do checklist de MCP. O caso do gate
+#     com compose e config.yaml de exemplo e eval fora do gate:
+#     tests/eval/eval_owasp-litellm-gateway.sh
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$TESTS_ROOT/.." && pwd)}"
@@ -203,6 +213,56 @@ scenario_runtime_como_dependencia() {
   grep -q 'Versao do runtime .* de producao fixada, com processo de atualizacao e reinicio' \
     "$REPO_ROOT/plugins/cstk/skills/checklist/references/security.md" \
     || { _fail "checklist/references/security.md sem o item da versao do runtime" ""; return 1; }
+}
+
+
+scenario_servico_implantado_como_dependencia() {
+  _j=$(_section | tr '\n' ' ' | tr -s ' ')
+  for _r in "A service deployed from someone else's image or package is a dependency too" \
+            'never as an image tag in a Dockerfile or compose file' \
+            'when you could not consult them, say so in the coverage' \
+            'Match the image by its repository under any registry, not by one exact name' \
+            '`ghcr.io/berriai/litellm`, `ghcr.io/berriai/litellm-<component>` and `docker.litellm.ai/berriai/litellm`' \
+            'A tag may carry a leading `v` and a suffix' \
+            '`litellm[proxy]` in `requirements*.txt`, `pyproject.toml` and lockfiles' \
+            'The range is not the whole advisory' \
+            'An affected version in a manifest with no link to the deploy' \
+            'image pinned only by digest, or a condition the evidence does not show is `needs_validation`' \
+            'A moving tag (`latest`, `main-stable`) or a floor-only range is a hardening note' \
+            'the project only imports the library, there is no demonstrated path' \
+            'A 9.9 that needs a valid credential is `high`' \
+            'Real case: LiteLLM proxy, five advisories published on 2026-12-18' \
+            'the fixes are 1.108.33, 1.112.9, 1.113.7 and 1.114.1' \
+            'is `confirmed` `high`, never `critical` by the score alone' \
+            '`v1.108.23-lts-enterprise.1`, `v1.112.1-enterprise.1` and later already have the fix' \
+            '`general_settings.parse_request_body_like_route: false` reintroduces the issue on a fixed version' \
+            'a `custom_code` guardrail in the configuration is neither a finding nor evidence' \
+            'reachable by someone with no credential, is `critical`'; do
+    printf '%s\n' "$_j" | grep -qF -- "$_r" \
+      || { _fail "regra do servico implantado sem: $_r" ""; return 1; }
+  done
+  # Sem tabela de avisos: uma lista envelhece (27 avisos do LiteLLM em dois
+  # dias) e faz versao fora dela parecer segura (Principio VI).
+  if _section | grep -qE '^\|.*GHSA-'; then
+    _fail "secao de relato com tabela de avisos GHSA" "use a regra geral + caso real"; return 1
+  fi
+  _refs="$REPO_ROOT/plugins/cstk/skills/owasp-security/references"
+  _m=$(tr '\n' ' ' < "$_refs/llm-agentic.md" | tr -s ' ')
+  for _r in 'OAuth metadata published by the MCP server is untrusted input' \
+            'refuse private, loopback and metadata addresses, do not follow redirects' \
+            'Real case: LiteLLM proxy, December 2026, GHSA-p8hg-wgxh-3m7x' \
+            'the evidence shows a third party operates it: `confirmed`' \
+            'does not show who operates it: `needs_validation`' \
+            '`authorization_url`, `token_url` and `registration_url` are all set' \
+            "OAuth endpoints read from the server's discovery document checked before every request"; do
+    printf '%s\n' "$_m" | grep -qF -- "$_r" \
+      || { _fail "llm-agentic.md (MCP) sem: $_r" ""; return 1; }
+  done
+  if grep -qE '^\|.*GHSA-' "$_refs/llm-agentic.md"; then
+    _fail "llm-agentic.md com tabela de avisos GHSA" "use a regra geral + caso real"; return 1
+  fi
+  grep -q "A service deployed from someone else's image or package is a dependency too" "$_refs/api-cicd.md" \
+    || { _fail "api-cicd.md (CICD-SEC-3) sem apontar a regra do servico implantado" ""; return 1; }
 }
 
 run_all_scenarios

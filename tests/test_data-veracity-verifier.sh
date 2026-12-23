@@ -38,6 +38,27 @@ scenario_frontmatter_name() {
   assert_exit 0 grep -Eq '^name: data-veracity-verifier$' "$AGENT" || return 1
 }
 
+# ==== Nivel de esforco declarado (issue #323) ====
+# Sem `effort` no frontmatter o nivel do verificador depende da sessao e da
+# maquina de quem executa. O campo tem de existir, no bloco entre os dois
+# `---` iniciais, com um dos niveis que o Claude Code aceita.
+
+scenario_frontmatter_effort_declarado() {
+  _e=$(awk '
+    NR == 1 && /^---$/ { f = 1; next }
+    f && /^---$/ { exit }
+    f && index($0, "effort: ") == 1 { print substr($0, 9); exit }
+  ' "$AGENT")
+  if [ -z "$_e" ]; then
+    _fail "effort ausente no frontmatter" ""
+    return 1
+  fi
+  case "$_e" in
+    low|medium|high|xhigh|max) : ;;
+    *) _fail "effort fora de low|medium|high|xhigh|max" "$_e"; return 1 ;;
+  esac
+}
+
 # ==== Read-only: NAO pode portar Write/Edit/Bash no campo tools ====
 # A garantia central: o verificador relata, nunca conserta. Se Write/Edit
 # vazarem para o tools, ele deixa de ser auditor e vira mais um gerador

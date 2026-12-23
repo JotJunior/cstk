@@ -259,6 +259,51 @@ sonnet, `model=haiku` explícito vence esse frontmatter, e um subagente sonnet
 que rodou uma skill e depois spawnou filhos deu sonnet ao filho sem `model=`
 (herda o modelo do pai, não o da sessão) e haiku ao filho com `model=haiku`.
 
+### Nível de esforço dos subagentes verificadores
+
+Os dois subagentes de checagem declaram `effort` no frontmatter (issue #323):
+o `security-finding-verifier` (`model: opus`) roda em `high` e o
+`data-veracity-verifier` (`model: sonnet`) em `medium`.
+
+**Motivo.** Sem o campo, o nível em que o verificador roda depende da sessão e
+da máquina. No mesmo modelo da conversa, ele segue o nível escolhido na sessão.
+Em outro modelo, usa o nível salvo para aquele modelo ou o padrão do modelo,
+que é `medium` no Opus 5.5 e posteriores e no Sonnet 5.5 e posteriores. Um
+`refuted` conferido do `security-finding-verifier` desbloqueia um achado
+`critical` ou `high` do gate `owasp-security`, por isso a profundidade dessa
+checagem fica fixa em `high`. O `medium` do `data-veracity-verifier` fixa o
+padrão do modelo; `medium` e `high` ainda não foram comparados nos mesmos
+artefatos.
+
+**Precedência**, da maior para a menor:
+
+1. A variável de ambiente `CLAUDE_CODE_EFFORT_LEVEL`. Ela **prevalece sobre o
+   frontmatter**: um shell que a exporta roda os dois verificadores nesse
+   nível.
+2. O parâmetro `effort` passado no spawn (Claude Code 2.1.292 ou posterior).
+3. O campo `effort` do frontmatter do agente (aceito em agentes de plugin
+   desde o Claude Code 2.1.78).
+
+Um `maxEffortLevel` nas configurações ou um limite de esforço da organização
+ainda restringe o nível efetivo. Um subagente sem campo e sem parâmetro recorre,
+nesta ordem, a `CLAUDE_CODE_EFFORT_LEVEL`, ao `effort` do subagente que o
+spawnou, a `CLAUDE_CODE_SUBAGENT_EFFORT` e só então à regra de sessão ou de
+modelo acima. Por isso `CLAUDE_CODE_SUBAGENT_EFFORT` não derruba o frontmatter.
+Fontes: as páginas do Claude Code sobre
+[subagentes](https://code.claude.com/docs/en/sub-agents#choose-an-effort-level)
+e [configuração de modelo](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+
+Conferido no Claude Code 2.1.357 (23/12/2026) com os dois arquivos de agente
+carregados como agentes de plugin e uma sessão em Sonnet iniciada com
+`--effort low`. O nível é o campo `effort.level` que um hook `PreToolUse`
+recebeu dentro de cada subagente:
+
+| Execução | `security-finding-verifier` | `data-veracity-verifier` |
+|----------|-----------------------------|--------------------------|
+| Com o campo, sem `CLAUDE_CODE_EFFORT_LEVEL` | `high` | `medium` |
+| Campo removido, sem `CLAUDE_CODE_EFFORT_LEVEL` | `medium` | `low` |
+| Com o campo, `CLAUDE_CODE_EFFORT_LEVEL=low` | `low` | `low` |
+
 Specs: [`specs/_archived/model-routing-por-onda/`](./specs/_archived/model-routing-por-onda/)
 (mecanismo atual) e
 [`specs/_archived/agente-00c-model-routing/`](./specs/_archived/agente-00c-model-routing/)

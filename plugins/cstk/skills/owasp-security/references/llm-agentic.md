@@ -182,19 +182,31 @@ The MCP **Authorization Spec** was finalized June 2025. Highlights and mandatory
 
 **Over-broad scopes:** MCP servers often request `read:*` or `write:*` for convenience. Enforce least scope at registration; reject MCP servers that demand wildcard scopes for non-trivial use cases.
 
+**OAuth metadata published by the MCP server is untrusted input:** an MCP client or proxy that reads the authorization, token and registration endpoints from the server's own OAuth discovery document lets whoever operates or has compromised that server choose where the client sends its OAuth requests. Pointed at an internal address or at the cloud metadata address, the client becomes a relay (SSRF) and can hand the response back to the caller. Mitigation: check every discovered endpoint when discovery returns it and again before each request, refuse private, loopback and metadata addresses, do not follow redirects, and connect only to the address that was checked. Endpoints an administrator sets explicitly are configuration, not discovery.
+
+Real case: LiteLLM proxy, December 2026, GHSA-p8hg-wgxh-3m7x (CVSS 7.5). For an MCP server registered with `auth_type: oauth2` and no explicit OAuth endpoints, the proxy used the token and registration endpoints from the server's discovery document without checking where they pointed. Its OAuth registration and token routes for that server do not require a LiteLLM key, so any caller who could reach the proxy made it send a request to that address and got the response back. The affected and fixed versions are those of the other LiteLLM advisories of 2026-12-18 (`SKILL.md`, "Dependencies, CI and release", where the verdict rules for a deployed service are). On an affected version tied to the deploy:
+
+- the server relies on discovery and the evidence shows a third party operates it: `confirmed`;
+- the server relies on discovery and the evidence does not show who operates it: `needs_validation`, with the operator as the missing fact;
+- `authorization_url`, `token_url` and `registration_url` are all set: the proxy does not take them from discovery, so there is no finding for this advisory;
+- only some of them are set: the advisory does not say whether that is enough, so `needs_validation`, with the endpoints the proxy still reads from discovery as the missing fact.
+
+On a fixed version there is no finding for this advisory.
+
 ### MCP review checklist
 
 - [ ] Server requires OAuth 2.1 with PKCE
 - [ ] Tokens carry RFC 8707 `resource` indicator scoped to this server
 - [ ] DPoP used for sender-constraining
 - [ ] Tool descriptions sanitized (no prompt-injection vector)
+- [ ] OAuth endpoints read from the server's discovery document checked before every request (no private, loopback or metadata address, no redirects), or set explicitly by an administrator
 - [ ] No ambient credentials on the server — every action authenticated as a delegated user
 - [ ] Audit log of all tool invocations with session ID
 - [ ] Signature verification on the MCP server binary/image
 - [ ] Sandbox: filesystem, network egress, syscall allowlist
 - [ ] Rate limits per tool and per session
 
-Sources: [MCP security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices), [Auth0 MCP spec update](https://auth0.com/blog/mcp-specs-update-all-about-auth/)
+Sources: [MCP security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices), [Auth0 MCP spec update](https://auth0.com/blog/mcp-specs-update-all-about-auth/), [LiteLLM GHSA-p8hg-wgxh-3m7x](https://github.com/BerriAI/litellm/security/advisories/GHSA-p8hg-wgxh-3m7x)
 
 ---
 

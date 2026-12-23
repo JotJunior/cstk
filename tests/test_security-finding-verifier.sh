@@ -34,6 +34,30 @@ scenario_agente_e_read_only_com_frontmatter() {
   grep -Eq '^model: ' "$AGENT" || { _fail "model ausente" ""; return 1; }
 }
 
+# _frontmatter_field FILE CAMPO -> valor do campo no frontmatter (vazio se
+# ausente). So olha o bloco entre os dois `---` iniciais: a palavra no corpo
+# do agente nao conta.
+_frontmatter_field() {
+  awk -v k="$2" '
+    NR == 1 && /^---$/ { f = 1; next }
+    f && /^---$/ { exit }
+    f && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }
+  ' "$1"
+}
+
+# Issue #323: sem `effort` no frontmatter o nivel do verificador depende da
+# sessao e da maquina de quem executa. Um `refuted` conferido desbloqueia um
+# achado critical/high, entao o nivel fica fixo em `high`.
+scenario_agente_declara_effort_high() {
+  _e=$(_frontmatter_field "$AGENT" effort)
+  [ -n "$_e" ] || { _fail "effort ausente no frontmatter" ""; return 1; }
+  case "$_e" in
+    low|medium|high|xhigh|max) : ;;
+    *) _fail "effort fora de low|medium|high|xhigh|max" "$_e"; return 1 ;;
+  esac
+  [ "$_e" = "high" ] || { _fail "security-finding-verifier deveria declarar effort: high" "$_e"; return 1; }
+}
+
 scenario_agente_tem_vereditos_e_regra_do_trecho_literal() {
   for _v in upheld refuted undetermined; do
     grep -q -- "- \`$_v\` —" "$AGENT" || { _fail "veredito $_v sem definicao" ""; return 1; }
