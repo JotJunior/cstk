@@ -5,6 +5,67 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.38.1] - 2026-12-23
+
+Dois ajustes sem relacao entre si. Os verificadores `security-finding-verifier`
+e `data-veracity-verifier` herdavam o nivel de esforco da sessao que os
+spawnava, entao a mesma checagem rodava mais rasa ou mais funda conforme quem
+chamava. E a `owasp-security` so tratava como dependencia o que o projeto
+importa: um servico implantado a partir da imagem de terceiros ficava fora da
+conferencia de avisos.
+
+### Changed
+
+- **Verificadores declaram `effort` no frontmatter (#323).**
+  `security-finding-verifier` passa a declarar `effort: high` e
+  `data-veracity-verifier`, `effort: medium`. Medido no Claude Code 2.1.357,
+  sessao em Sonnet com `--effort low`: com o campo, os subagentes rodam em
+  `high` e `medium`; sem o campo, em `medium` e `low`. A variavel
+  `CLAUDE_CODE_EFFORT_LEVEL` vence o frontmatter: com ela em `low`, os dois
+  rodam em `low`. `docs/agente-00c.md` e `docs/agente-00c.pt-BR.md` descrevem
+  o motivo, a precedencia e a medicao.
+- **`owasp-security`: servico implantado por imagem ou pacote e dependencia
+  (#322).** A versao sai da tag da imagem ou do pin do pacote e e conferida
+  contra os avisos do fornecedor na hora da revisao. A imagem casa pelo
+  repositorio em qualquer registro. Faixa de versao afetada nao basta: as
+  condicoes do aviso decidem entre `confirmed` e `needs_validation`, e a
+  severidade segue o ator e o efeito. Caso real em prosa no `SKILL.md`: os
+  cinco avisos do proxy LiteLLM publicados em 2026-12-18. Um guardrail
+  `custom_code` na configuracao nao e achado nem evidencia.
+- **`owasp-security`: metadados de OAuth publicados pelo servidor MCP sao
+  entrada nao confiavel (#322).** `references/llm-agentic.md` ganha a regra,
+  o caso GHSA-p8hg-wgxh-3m7x e um item no checklist de MCP;
+  `references/api-cicd.md` aponta para a regra do servico implantado em
+  CICD-SEC-3.
+
+### Tests
+
+- `tests/test_security-finding-verifier.sh` e
+  `tests/test_data-veracity-verifier.sh` falham se o campo `effort` sumir ou
+  sair de `low|medium|high|xhigh|max`.
+- `tests/test_owasp-security-verdicts.sh`: cenario
+  `scenario_servico_implantado_como_dependencia`, que tambem proibe tabela de
+  avisos na skill.
+- `tests/test_eval-headless-exit.sh`: cinco cenarios `scenario_owasp_gateway_*`
+  exercitam o parser do eval novo com um `claude` falso.
+- `tests/eval/eval_owasp-litellm-gateway.sh` (fora do gate): quatro casos com
+  `claude -p` real, para a versao afetada, a versao corrigida, MCP por
+  descoberta e MCP com as tres URLs explicitas.
+
+### Limitacoes conhecidas
+
+- A comparacao medida entre `medium` e `high` no `data-veracity-verifier`,
+  pedida na #323, nao foi feita: nao ha corpus. O `medium` foi declarado sem
+  ela e a issue segue aberta por esse criterio.
+- O eval nao cobre tag enterprise, imagem so por digest, `latest`, projeto que
+  so importa o SDK nem `parse_request_body_like_route: false`. Esses casos
+  estao so no texto da skill.
+
+### Sincronizacao
+
+- Tudo e catalogo (skill e agents): chega por `cstk update`, nao por
+  `cstk self-update`.
+
 ## [10.38.0] - 2026-12-22
 
 O `cstk session end` pedia confirmacao por arquivo modificado, commit nao
@@ -10299,6 +10360,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.38.1]: https://github.com/JotJunior/cstk/releases/tag/v10.38.1
 [10.38.0]: https://github.com/JotJunior/cstk/releases/tag/v10.38.0
 [10.37.2]: https://github.com/JotJunior/cstk/releases/tag/v10.37.2
 [10.37.1]: https://github.com/JotJunior/cstk/releases/tag/v10.37.1
