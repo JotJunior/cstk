@@ -272,8 +272,8 @@ que é `medium` no Opus 5.5 e posteriores e no Sonnet 5.5 e posteriores. Um
 `refuted` conferido do `security-finding-verifier` desbloqueia um achado
 `critical` ou `high` do gate `owasp-security`, por isso a profundidade dessa
 checagem fica fixa em `high`. O `medium` do `data-veracity-verifier` fixa o
-padrão do modelo; `medium` e `high` ainda não foram comparados nos mesmos
-artefatos.
+padrão do modelo; a comparação abaixo não achou diferença de resultado entre
+`medium` e `high`, só de custo e de tempo.
 
 **Precedência**, da maior para a menor:
 
@@ -303,6 +303,31 @@ recebeu dentro de cada subagente:
 | Com o campo, sem `CLAUDE_CODE_EFFORT_LEVEL` | `high` | `medium` |
 | Campo removido, sem `CLAUDE_CODE_EFFORT_LEVEL` | `medium` | `low` |
 | Com o campo, `CLAUDE_CODE_EFFORT_LEVEL=low` | `low` | `low` |
+
+**`medium` contra `high` no `data-veracity-verifier`.** Medido em 24/12/2026
+com `tests/eval/eval_data-veracity-effort.sh` (Claude Code 2.1.358, subagente
+em `claude-sonnet-5-6`): três artefatos sobre um serviço fictício de faturas,
+auditados contra três fontes permitidas, três execuções por artefato e por
+nível. Cada artefato traz dados inventados plausíveis (nome em camelCase onde
+a fonte usa snake_case, valor com um dígito trocado, horário com um minuto de
+diferença) e um dado que existe numa fonte, mas afirmado sobre outra coisa.
+
+| Nível | Execuções | Inventados não detectados | Mal atribuídos não detectados | Falso `UNSOURCED` | `SOURCED` com âncora não literal | Custo médio | Tempo médio |
+|-------|-----------|---------------------------|-------------------------------|-------------------|----------------------------------|-------------|-------------|
+| `low` | 9 | 0 de 39 | 0 de 9 | 0 de 39 | 0 de 62 | US$ 0,095 | 24,3 s |
+| `medium` | 9 | 0 de 39 | 0 de 9 | 0 de 39 | 2 de 76 | US$ 0,103 | 28,0 s |
+| `high` | 9 | 0 de 39 | 0 de 9 | 0 de 39 | 1 de 75 | US$ 0,131 | 40,7 s |
+
+As três âncoras não literais são o mesmo caso: duas linhas reais da fonte
+unidas por ` / ` no campo `evidence`. Custo e tempo incluem a sessão que chama
+o subagente e repassa a resposta. O `high` custou 27% a mais e levou 45% mais
+tempo que o `medium`, com o mesmo resultado; por isso o `medium` fica.
+
+O que a medição não mostra: o corpus é pequeno e todos os níveis, inclusive o
+`low`, acertaram tudo, então ele não separa os níveis. Ela descarta ganho do
+`high` em artefatos deste tamanho e desta dificuldade; não diz nada sobre
+artefato longo ou com muitas fontes. Rode o eval de novo depois de mudar o
+prompt do agente ou quando houver um corpus mais difícil.
 
 Specs: [`specs/_archived/model-routing-por-onda/`](./specs/_archived/model-routing-por-onda/)
 (mecanismo atual) e

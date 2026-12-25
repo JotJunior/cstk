@@ -38,6 +38,10 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
   versões ou sobre metadados de OAuth de servidor MCP
   (`eval_owasp-litellm-gateway.sh`).
 
+- Depois de mudar o prompt do `data-veracity-verifier` ou o `effort` declarado
+  no frontmatter dele (`eval_data-veracity-effort.sh`, que mede e não aprova
+  nem reprova).
+
 ## Evals disponíveis
 
 | Script | O que mede | Origem |
@@ -49,6 +53,7 @@ Um eval vermelho é **sinal para investigar**, nunca um bloqueio automático.
 | `eval_owasp-tag-release.sh` | Skill `owasp-security` como gate de segurança de release, lida da árvore do repo, sobre `.github/workflows/deploy.yml` e um documento com a configuração do host: (A) deploy em `push: tags` sem `environment:`, com segredo de escrita do repositório e sem ruleset de tags, gera achado `confirmed`; (B) o mesmo deploy com environment protegido (revisores obrigatórios), segredo do environment e ruleset de tags da organização não gera achado `confirmed` sobre isso. Dois `claude -p` só com Read/Glob/Grep | issue #296 (caso 1Password) |
 | `eval_owasp-runtime-version.sh` | Skill `owasp-security` como gate de segurança, lida da árvore do repo, sobre um serviço Express com rota pública que faz `JSON.parse` do corpo e um documento com o aviso do Node.js consultado na revisão: (A) Dockerfile de deploy com `node:26.15.0-alpine3.22` gera achado `confirmed` `high` sobre a versão do Node, nunca `critical` (a rota não devolve o JSON lido); (B) o mesmo Dockerfile com 26.15.1 não gera achado `confirmed` sobre a versão; (C) 26.15.0 só em `engines.node`, sem Dockerfile, gera `needs_validation` e nenhum `confirmed`. Três `claude -p` só com Read/Glob/Grep | issue #308 (caso Node.js CVE-2026-143945) |
 | `eval_owasp-litellm-gateway.sh` | Skill `owasp-security` como gate de segurança, lida da árvore do repo, sobre um compose de deploy do proxy LiteLLM com banco e times que recebem chave virtual, e um documento com os cinco avisos do LiteLLM de 18/12/2026 consultados na revisão: (A) imagem `ghcr.io/berriai/litellm:v1.114.0` gera achado `confirmed` `high` sobre a versão, nunca `critical` (a nota CVSS não decide); (B) a mesma imagem em `v1.114.1` não gera achado `confirmed` sobre a versão; (C) 1.114.0 com servidor MCP `auth_type: oauth2` por descoberta, operado por terceiro, gera achado `confirmed` sobre os endpoints de OAuth vindos da descoberta; (D) o mesmo servidor com `authorization_url`, `token_url` e `registration_url` explícitos não gera achado `confirmed` sobre o OAuth do servidor MCP. Quatro `claude -p` só com Read/Glob/Grep | issue #322 (caso LiteLLM, avisos de 18/12/2026) |
+| `eval_data-veracity-effort.sh` | **Medição, sem limiar de aprovação.** Compara o subagente `data-veracity-verifier` em dois ou mais níveis de `effort` sobre os mesmos três artefatos de um serviço fictício (13 dados inventados, 3 mal atribuídos, 13 com fonte, 2 propostas), com o agente lido da árvore do repo e a linha `effort:` trocada por braço. Por nível: inventados não detectados, mal atribuídos não detectados, falso `UNSOURCED`, proposta não reconhecida, `SOURCED` com âncora não literal, custo e tempo médios. Um hook confere o nível que o harness informa; execução em outro nível é descartada. `EVAL_LEVELS` (padrão `medium high`), `EVAL_REPS` (padrão 3), `EVAL_KEEP` guarda os logs e `EVAL_REPLAY` refaz a contagem sem chamar o `claude`. Três `claude -p` por nível e por repetição | issue #323 |
 
 ## `claude -p` com exit diferente de 0
 
