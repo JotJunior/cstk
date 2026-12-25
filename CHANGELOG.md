@@ -5,6 +5,52 @@ Todas as mudanças relevantes deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [10.38.2] - 2026-12-25
+
+Uma tarefa que mexia em dependencias terminava sem ninguem conferir se o
+lockfile foi versionado nem listar o que entrou: a checagem dependia de quem
+lia o diff. Agora um script responde isso nas duas skills que fecham trabalho.
+E o `effort: medium` do `data-veracity-verifier`, declarado na 10.38.1 sem
+comparacao, passa a ter numeros medidos.
+
+### Added
+
+- **Checagem de dependencias (#311).**
+  `skills/execute-task/scripts/deps-check.sh`, sem rede e sem instalar nada.
+  `lockfile` sai com exit 1 quando um manifest que declara dependencias nao
+  tem lockfile versionado; com `--changed`, cobra so o que a tarefa tocou.
+  `diff` lista dependencias adicionadas, atualizadas e removidas entre uma
+  referencia do git e a arvore de trabalho; lockfile alterado que o script nao
+  sabe ler sai como `unparsed`. `min-age` confere a idade minima para versao
+  nova em npm, pnpm e uv; os outros gerenciadores saem como `not-checked`. A
+  varredura de vulnerabilidades nao faz parte do script e segue na issue.
+- **Eval de effort do `data-veracity-verifier` (#323).**
+  `tests/eval/eval_data-veracity-effort.sh`, fora do gate, compara niveis de
+  `effort` sobre os mesmos tres artefatos. Em 27 execucoes no Claude Code
+  2.1.358, `low`, `medium` e `high` detectaram todos os dados inventados (0 de
+  39 perdidos em cada nivel) sem falso `UNSOURCED`; `high` custou 27% a mais e
+  levou 45% mais tempo que `medium`. O `medium` fica. O corpus nao separa os
+  niveis e nao diz nada sobre artefato longo ou com muitas fontes.
+
+### Changed
+
+- **`execute-task` 6.3.** Roda a checagem quando a tarefa toca manifest ou
+  lockfile. Lockfile ausente e aviso em execucao manual; em execucao autonoma
+  a tarefa nao e marcada como concluida e volta ao orquestrador para bloqueio
+  humano. O operador libera versionando o lockfile ou declarando a excecao em
+  `.claude/deps-check-allow`, que o agente nunca edita.
+- **`review-task` 4.11.** O relatorio ganha a secao "Dependencias", com o que
+  mudou na feature inteira, lockfile e idade minima. Dependencia nova nao e
+  achado por si: e evidencia para o gate `owasp-security`.
+- `docs/sdd-pipeline.md` e `docs/agente-00c.md`, com as versoes pt-BR,
+  descrevem a checagem e a medicao.
+
+### Tests
+
+- `tests/test_deps-check.sh` (38 cenarios) e quatro cenarios em
+  `tests/test_eval-headless-exit.sh`, que recontam logs prontos sem chamar o
+  `claude`.
+
 ## [10.38.1] - 2026-12-23
 
 Dois ajustes sem relacao entre si. Os verificadores `security-finding-verifier`
@@ -10360,6 +10406,7 @@ Primeira versão publicada do toolkit.
 - README documentando estrutura, pipeline SDD sugerido e convenções de
   nomenclatura
 
+[10.38.2]: https://github.com/JotJunior/cstk/releases/tag/v10.38.2
 [10.38.1]: https://github.com/JotJunior/cstk/releases/tag/v10.38.1
 [10.38.0]: https://github.com/JotJunior/cstk/releases/tag/v10.38.0
 [10.37.2]: https://github.com/JotJunior/cstk/releases/tag/v10.37.2
