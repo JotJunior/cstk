@@ -441,6 +441,45 @@ em vez de escrever do zero.
 - [ ] Nomenclatura segue padroes
 - [ ] Arquitetura respeitada
 
+### 6.3 Dependencias (so quando a tarefa tocou manifest ou lockfile)
+
+Aplica-se quando o diff da tarefa inclui `package.json`, `pyproject.toml`,
+`Pipfile`, `go.mod`, `Cargo.toml`, `Gemfile`, `composer.json` ou um lockfile.
+Tarefa que nao tocou nenhum deles pula esta subsecao.
+
+```bash
+DC=~/.claude/skills/execute-task/scripts/deps-check.sh
+"$DC" lockfile --root . --changed   # exit 1 = manifest tocado sem lockfile versionado
+"$DC" diff     --root .             # dependencias que entraram, mudaram ou sairam desde o HEAD
+"$DC" min-age  --root .             # idade minima de versao nova configurada?
+```
+
+O script nao usa rede, nao instala nada e nao varre vulnerabilidades: so le
+arquivos do projeto e o git. Tarefa ja commitada no meio do caminho: passe
+`--base <commit anterior a tarefa>` nos dois primeiros comandos.
+
+- **`lockfile` com `missing` ou `untracked` (exit 1)**:
+  - **Execucao manual**: aviso no relatorio da ETAPA 8, com a linha
+    `DEPS|lockfile|...` literal. A tarefa segue.
+  - **Execucao autonoma** (agente ativo — mesmos sinais de "Detectar agente
+    ativo", acima): **nao** marque a tarefa como concluida. Devolva ao
+    orquestrador a tarefa como nao concluida, com as linhas `DEPS|lockfile|...`,
+    para ele registrar o bloqueio humano. Quem libera e o operador: gerando e
+    versionando o lockfile, ou declarando a excecao em
+    `.claude/deps-check-allow` (`lockfile <glob do manifest>`). Voce **nunca**
+    cria nem edita esse arquivo — um agente liberando o proprio gate o
+    esvaziaria.
+- **`diff` com `added` ou `updated`**: copie as linhas para o relatorio.
+  Dependencia nova ou atualizada **nao e achado por si**: e a evidencia que o
+  gate `owasp-security` usa para decidir. `unparsed` = o lockfile mudou e o
+  script nao soube ler; escreva isso, nunca "sem mudanca".
+- **`min-age` com `not-configured` ou `below`**: aviso no relatorio.
+  `not-checked` = gerenciador sem chave conferida pelo script; escreva "nao
+  conferido", nunca ok. Nao altere `.npmrc`, `pnpm-workspace.yaml` nem
+  `pyproject.toml` para "passar": a idade minima e decisao do projeto.
+- **Script ausente ou projeto fora de git**: escreva no relatorio que a
+  checagem de dependencias nao rodou e por que.
+
 ---
 
 ## ETAPA 7: LINT
@@ -487,6 +526,10 @@ esses — nao inventar comandos fora da convencao do projeto.
 - [x] Qualidade verificada
 - [x] Consistencia verificada
 - [x] Lint executado
+
+### Dependencias
+[so quando a tarefa tocou manifest ou lockfile — ETAPA 6.3: linhas `DEPS|...`
+de `lockfile --changed`, `diff` e `min-age`, ou "checagem nao executada: <motivo>"]
 
 ## Proximos passos
 [ver ETAPA 8.3 — conteudo condicional segundo o estado do backlog]

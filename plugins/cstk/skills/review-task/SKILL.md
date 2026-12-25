@@ -566,6 +566,51 @@ relatorio (nunca renderizada com contagem zero forcada) e pulada
 silenciosamente aqui, sem bloquear o restante do `review-task` — mesmo
 padrao de degradacao das secoes 4.6/4.7/4.8/4.9.
 
+### 4.11 Dependencias da feature (deps-check — issue #311)
+
+> Aplica-se quando o projeto e um repositorio git e a skill `execute-task`
+> esta instalada (o script mora nela). Lista o que mudou nas dependencias
+> da feature e confere lockfile e idade minima. Sem rede: o script so le
+> arquivos e o git, e nao varre vulnerabilidades.
+
+```bash
+DC=~/.claude/skills/execute-task/scripts/deps-check.sh
+# Branch default do remoto; sem remoto, use a branch de onde a feature saiu.
+DEFAULT=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo main)
+"$DC" diff     --root . --merge-base "$DEFAULT"   # o que entrou, mudou ou saiu na feature
+"$DC" lockfile --root .                           # exit 1 = manifest sem lockfile versionado
+"$DC" min-age  --root .                           # idade minima de versao nova configurada?
+```
+
+Cada linha comeca com `DEPS|<subcomando>|<status>|...`; a ultima de cada
+subcomando e o resumo (`DEPS|<subcomando>|summary|...`).
+
+1. **`diff`** — copie para a secao "Dependencias" do relatorio as linhas
+   `added` e `updated` (pacote, versao anterior, versao nova, lockfile) e a
+   contagem de `removed`. `unparsed` significa que o lockfile mudou e o
+   script nao soube ler: escreva "lockfile alterado, dependencias nao
+   listadas", nunca "sem mudanca". Resumo com `lockfiles=0` = a feature nao
+   mexeu em dependencias; diga isso em uma linha.
+2. **`lockfile`** — cada `missing` ou `untracked` vira o finding
+   `deps-lockfile` em "Recomendacoes", com severidade `warning`. `allowlisted`
+   e reportado como excecao declarada pelo projeto, sem finding.
+3. **`min-age`** — `not-configured` e `below` viram uma recomendacao (o
+   projeto decide o valor; 7 dias e o padrao sugerido do script). `not-checked`
+   e reportado como "nao conferido para <gerenciador>", nunca como ok.
+4. **Dependencia nova ou atualizada nao e achado por si.** A lista e
+   evidencia para o gate `owasp-security`, que decide se ha risco. Esta skill
+   nao atribui severidade a pacote nem consulta avisos.
+
+Esta skill e READ-ONLY: nunca crie lockfile, nunca edite `.npmrc`,
+`pnpm-workspace.yaml` ou `pyproject.toml`, e nunca crie ou edite
+`.claude/deps-check-allow` — a excecao e ato do operador.
+
+**Defesa em profundidade**: `deps-check.sh` ausente, projeto fora de git ou
+`diff` com exit 2 (branch default nao resolvida) → diga no relatorio que a
+checagem de dependencias nao rodou e por que, e siga com o restante do
+`review-task`. Subsecao pulada em silencio nao e aceitavel aqui: ausencia de
+checagem nao e "sem dependencia nova".
+
 ### 5. Acoes Automaticas
 
 Ao identificar inconsistencias:
@@ -707,6 +752,23 @@ Finding ask-operator-short-window: M (esperado 0 — piso ASK_MIN_TIMEOUT_MS=600
 <!-- se M > 0, listar question_id + outcome + effective_timeout_ms +
      applied_value + recorded_at, mesmos dados da secao gerada por
      report.sh; severidade warning (nao bloqueia) — ver §4.10 -->
+
+---
+
+<!-- INSERIR AQUI quando aplicavel — vide §4.11 (Dependencias da feature) -->
+## Dependencias
+
+Mudancas na feature (`deps-check.sh diff --merge-base <branch>`): `added=N updated=N removed=N unparsed=N`
+
+| Pacote | Antes | Depois | Lockfile |
+|--------|-------|--------|----------|
+| ... | ... | ... | ... |
+
+Lockfile (`deps-check.sh lockfile`): `ok=N missing=N untracked=N allowlisted=N`
+Idade minima (`deps-check.sh min-age`): `<gerenciador>: configured|below|not-configured|not-checked`
+
+<!-- missing/untracked: finding `deps-lockfile` (warning). Checagem que nao
+     rodou: escrever o motivo aqui, nunca omitir a secao — ver §4.11. -->
 
 ---
 

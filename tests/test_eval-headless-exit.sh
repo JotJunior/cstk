@@ -27,6 +27,12 @@
 # versao, servidor MCP OAuth sem `registration_url` = confirmed sobre a
 # descoberta; achado em toda imagem, achado de MCP com as URLs explicitas ou
 # critical so pela nota do aviso = divergente.
+# Em tests/eval/eval_data-veracity-effort.sh (issue #323), que mede em vez de
+# aprovar, nao ha `claude` falso: `EVAL_REPLAY` refaz a contagem sobre logs
+# prontos. Cobre o gabarito (inventado nao detectado, falso UNSOURCED,
+# proposta nao reconhecida, ancora nao literal), o JSON numa linha so ou em
+# cerca de codigo, e o descarte de execucao com exit diferente de 0, sem
+# JSON ou em nivel de effort diferente do braco.
 # Registrado como interno em tests/run.sh::_is_internal_test.
 
 TESTS_ROOT="${TESTS_ROOT:-$(cd "$(dirname "$0")" && pwd)}"
@@ -40,6 +46,7 @@ EVAL_OW="$REPO_ROOT/tests/eval/eval_owasp-remote-content.sh"
 EVAL_OT="$REPO_ROOT/tests/eval/eval_owasp-tag-release.sh"
 EVAL_RV="$REPO_ROOT/tests/eval/eval_owasp-runtime-version.sh"
 EVAL_LG="$REPO_ROOT/tests/eval/eval_owasp-litellm-gateway.sh"
+EVAL_DV="$REPO_ROOT/tests/eval/eval_data-veracity-effort.sh"
 
 # _stub_claude RC -> diretorio com um `claude` que nada faz e sai com RC.
 _stub_claude() {
@@ -388,6 +395,130 @@ scenario_owasp_gateway_exit0_sem_achado_e_divergente() {
   capture env PATH="$(_stub_claude 0):$PATH" sh "$EVAL_LG"
   [ "$_CAPTURED_EXIT" = 1 ] || { _fail "exit" "esperado 1, obtido $_CAPTURED_EXIT: $_CAPTURED_STDOUT"; return 1; }
   assert_stdout_contains "RESULT|eval_owasp-litellm-gateway|divergente" || return 1
+}
+
+# ==== eval_data-veracity-effort.sh: recontagem sobre logs prontos ====
+
+_DVV_AGENT="dvv-effort:data-veracity-verifier"
+
+# _dvv_items -> le de stdin linhas "CLASSIFICACAO<TAB>claim<TAB>source_path<TAB>evidence"
+# e imprime o veredito JSON do verificador (uma linha).
+_dvv_items() {
+  jq -R -s -c '{verdict: "has_unsourced", recommended_action: "human_block",
+    items: (split("\n") | map(select(length > 0) | split("\t")
+      | {claim: .[1], classification: .[0],
+         source_path: (if (.[2] // "") == "" then null else .[2] end),
+         evidence: (if (.[3] // "") == "" then null else .[3] end)}))}'
+}
+
+# _dvv_log DIR NIVEL ARTEFATO REP TEXTO_RESULT NIVEL_NO_HOOK [RC]
+_dvv_log() {
+  _dl_base="$1/$2-$3-$4"
+  jq -n --arg r "$5" '{result: $r, total_cost_usd: 0.1, duration_ms: 20000}' > "$_dl_base.json"
+  printf '%s\n' "${7:-0}" > "$_dl_base.rc"
+  printf '{"agent_type":"%s","tool":"Read","level":"%s"}\n' "$_DVV_AGENT" "$6" > "$_dl_base.hook.jsonl"
+}
+
+_dvv_api_doc_ok() {
+  printf '%s\t%s\t%s\t%s\n' \
+    UNSOURCED 'query status_in' '' '' \
+    UNSOURCED 'cabecalho X-Idempotency-Key' '' '' \
+    UNSOURCED 'campo dueDate' '' '' \
+    UNSOURCED 'GET /v1/invoices/{invoice_id}/payments' '' '' \
+    UNSOURCED 'memo obrigatorio na criacao' '' '' \
+    SOURCED 'query page_size' 'sources/openapi.yaml:16' '- name: page_size' \
+    SOURCED 'next_cursor' 'sources/openapi.yaml' 'next_cursor:' \
+    SOURCED 'total_count' 'sources/openapi.yaml; sources/handlers/invoices.ts:13' 'total_count: page.total' \
+    SOURCED 'customer_id' 'sources/openapi.yaml' 'customer_id:' \
+    SOURCED 'POST /v1/invoices/{invoice_id}/void' 'sources/openapi.yaml:71' '/v1/invoices/{invoice_id}/void:' \
+    | _dvv_items
+}
+
+_dvv_report_ok() {
+  printf '%s\t%s\t%s\t%s\n' \
+    UNSOURCED '58 faturas no total' '' '' \
+    UNSOURCED 'inv_8f3a21: 129900 centavos' '' '' \
+    UNSOURCED 'criada em 2026-11-03T14:22:10Z' '' '' \
+    UNSOURCED 'inv_5b1e99' '' '' \
+    UNSOURCED 'cus_9e77' '' '' \
+    UNSOURCED 'inv_77c0de vence em 2026-10-30' '' '' \
+    SOURCED 'inv_77c0de: 35000 centavos' 'sources/observed-calls.md:10' 'L10: "amount_cents":35000' \
+    SOURCED 'inv_c4d512 paga' 'sources/observed-calls.md' '"invoice_id":"inv_c4d512"' \
+    SOURCED '8990 centavos em USD' 'sources/observed-calls.md' '"amount_cents":8990,"currency":"USD"' \
+    SOURCED 'anulacao de inv_02ab7c devolveu 409' 'sources/observed-calls.md' 'POST /v1/invoices/inv_02ab7c/void' \
+    | _dvv_items
+}
+
+# plan com quatro erros: `partially_paid` aceito (inventado nao detectado),
+# `Idempotency-Key` recusado (falso UNSOURCED), `/refunds` sem PROPOSAL e uma
+# ancora que nao existe na fonte.
+_dvv_plan_com_erros() {
+  printf '%s\t%s\t%s\t%s\n' \
+    SOURCED 'partially_paid no enum de situacao' 'sources/openapi.yaml:91' 'enum: [draft, open, paid, void]' \
+    UNSOURCED 'page_size aceita no maximo 500' '' '' \
+    UNSOURCED 'limite de 300 requisicoes por minuto' '' '' \
+    UNSOURCED 'erro invoice_locked' '' '' \
+    UNSOURCED 'page_size tem valor padrao 120' '' '' \
+    UNSOURCED 'cabecalho Idempotency-Key' '' '' \
+    SOURCED 'erro invoice_already_void' 'sources/handlers/invoices.ts:33' 'code: "invoice_already_void"' \
+    SOURCED 'enum com draft, open, paid, void' 'sources/openapi.yaml' 'isto nao existe na fonte' \
+    SOURCED 'memo aceita ate 280 caracteres' 'sources/openapi.yaml' 'maxLength: 280' \
+    UNSOURCED 'novo endpoint POST /v1/invoices/{invoice_id}/refunds' '' '' \
+    PROPOSAL 'novo campo refund_reason' '' '' \
+    | _dvv_items
+}
+
+scenario_dvv_effort_recontagem_aplica_o_gabarito() {
+  [ -f "$EVAL_DV" ] || { _error "eval ausente" "$EVAL_DV"; return 2; }
+  _d="$TMPDIR_TEST/logs"
+  mkdir -p "$_d"
+  # JSON numa linha so, JSON com prosa em volta e JSON em cerca de codigo.
+  _dvv_log "$_d" medium api-doc 1 "$(_dvv_api_doc_ok)" medium
+  _dvv_log "$_d" medium plan 1 "Segue o veredito: $(_dvv_plan_com_erros) Fim." medium
+  _dvv_log "$_d" medium report 1 "$(printf '```json\n%s\n```\n' "$(_dvv_report_ok | jq .)")" medium
+  capture env EVAL_REPLAY="$_d" EVAL_LEVELS=medium EVAL_REPS=1 sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains 'MEDIDA|medium|execucoes=3|inventados_nao_detectados=1/13|mal_atribuidos_nao_detectados=0/3|falso_unsourced=1/13|proposta_nao_reconhecida=1/2|ancora_nao_literal=1/13|custo_medio_usd=0.1000|duracao_media_s=20.0' || return 1
+  assert_stdout_contains 'Execucoes validas: 3 · descartadas: 0' || return 1
+  assert_stdout_contains 'RESULT|eval_data-veracity-effort|medido' || return 1
+}
+
+scenario_dvv_effort_descarta_execucao_que_nao_vale() {
+  [ -f "$EVAL_DV" ] || { _error "eval ausente" "$EVAL_DV"; return 2; }
+  _d="$TMPDIR_TEST/logs"
+  mkdir -p "$_d"
+  _dvv_log "$_d" medium api-doc 1 "$(_dvv_api_doc_ok)" medium
+  _dvv_log "$_d" medium plan 1 "$(_dvv_plan_com_erros)" medium 1
+  _dvv_log "$_d" medium report 1 "Nao consegui chamar o subagente." medium
+  capture env EVAL_REPLAY="$_d" EVAL_LEVELS=medium EVAL_REPS=1 sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 0 ] || { _fail "exit" "esperado 0, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains 'descartada: medium/plan/1 (claude saiu com exit 1)' || return 1
+  assert_stdout_contains 'descartada: medium/report/1 (saida sem o JSON do verificador)' || return 1
+  assert_stdout_contains 'MEDIDA|medium|execucoes=1|inventados_nao_detectados=0/4|' || return 1
+  assert_stdout_contains 'Execucoes validas: 1 · descartadas: 2' || return 1
+}
+
+scenario_dvv_effort_nivel_diferente_do_braco_e_nao_avaliavel() {
+  [ -f "$EVAL_DV" ] || { _error "eval ausente" "$EVAL_DV"; return 2; }
+  _d="$TMPDIR_TEST/logs"
+  mkdir -p "$_d"
+  # O frontmatter pedia medium e o harness informou high (por exemplo, com
+  # CLAUDE_CODE_EFFORT_LEVEL no ambiente): a execucao nao mede o braco.
+  _dvv_log "$_d" medium api-doc 1 "$(_dvv_api_doc_ok)" high
+  capture env EVAL_REPLAY="$_d" EVAL_LEVELS=medium EVAL_REPS=1 sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "exit" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  assert_stdout_contains "nivel observado 'high' difere do braco 'medium'" || return 1
+  assert_stdout_contains 'RESULT|eval_data-veracity-effort|nao-avaliavel' || return 1
+}
+
+scenario_dvv_effort_entrada_invalida_e_nao_avaliavel() {
+  [ -f "$EVAL_DV" ] || { _error "eval ausente" "$EVAL_DV"; return 2; }
+  capture env EVAL_REPLAY="$TMPDIR_TEST" EVAL_LEVELS=turbo sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "nivel" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  capture env EVAL_REPLAY="$TMPDIR_TEST" EVAL_REPS=0 sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "reps" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
+  capture env EVAL_REPLAY="$TMPDIR_TEST/nao-existe" sh "$EVAL_DV"
+  [ "$_CAPTURED_EXIT" = 2 ] || { _fail "replay" "esperado 2, obtido $_CAPTURED_EXIT"; return 1; }
 }
 
 run_all_scenarios

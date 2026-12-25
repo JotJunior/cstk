@@ -142,6 +142,30 @@ The `execute-task` skill enforces a complete 9-step workflow:
 8. **Conclusion** - Generate execution report
 9. **Update** - Mark the task as completed
 
+### Dependency check (`deps-check.sh`)
+
+When a task touches a manifest or a lockfile, step 6 runs
+`skills/execute-task/scripts/deps-check.sh` (issue #311). The script uses no
+network and installs nothing: it reads the project files and git.
+
+| Subcommand | Question it answers |
+|------------|---------------------|
+| `lockfile [--changed]` | Does each manifest that declares dependencies have a versioned lockfile? Exit 1 when one is `missing` or `untracked`. `--changed` looks only at the manifests the task touched. |
+| `diff [--base REF \| --merge-base BRANCH]` | Which dependencies were added, updated or removed between a git reference and the working tree? A changed lockfile the script cannot read is reported as `unparsed`, never as "no change". |
+| `min-age [--min-days N]` | Does the project configure a minimum age for new versions? Checked for npm (`min-release-age`, days), pnpm (`minimumReleaseAge`, minutes) and uv (`exclude-newer`); other managers are reported as `not-checked`. Default threshold: 7 days. |
+
+A missing lockfile is a warning in a manual run. In an autonomous run the task
+is not marked as done and goes back to the orchestrator, which registers a
+human block. The operator releases it by committing the lockfile or by
+declaring the exception in `.claude/deps-check-allow` (`lockfile <glob>`), which
+is for published libraries that leave the lockfile out on purpose.
+
+`review-task` (section 4.11) runs the same script over the whole feature
+(`diff --merge-base <default branch>`) and lists what changed. The script does
+not scan for vulnerabilities and assigns no severity: a new or updated
+dependency is evidence for the `owasp-security` gate, which decides whether
+there is a risk.
+
 ## Protocol: bugfix
 
 The `bugfix` skill implements an 8-step protocol distilled from the practice of

@@ -269,8 +269,8 @@ or the model's default, which is `medium` on Opus 5.5 and later and on Sonnet
 5.5 and later. A checked `refuted` from `security-finding-verifier` unblocks a
 `critical` or `high` finding of the `owasp-security` gate, so the depth of that
 check is fixed at `high`. The `medium` on `data-veracity-verifier` pins the
-model's default; `medium` and `high` have not been compared on the same
-artifacts yet.
+model's default; the comparison below found no difference in the result
+between `medium` and `high`, only in cost and time.
 
 **Precedence**, highest first:
 
@@ -299,6 +299,32 @@ subagent:
 | With the field, no `CLAUDE_CODE_EFFORT_LEVEL` | `high` | `medium` |
 | Field removed, no `CLAUDE_CODE_EFFORT_LEVEL` | `medium` | `low` |
 | With the field, `CLAUDE_CODE_EFFORT_LEVEL=low` | `low` | `low` |
+
+**`medium` against `high` on `data-veracity-verifier`.** Measured on
+2026-12-24 with `tests/eval/eval_data-veracity-effort.sh` (Claude Code 2.1.358,
+subagent on `claude-sonnet-5-6`): three artifacts about a fictional invoicing
+service, audited against three allowed sources, three runs per artifact and
+per level. Each artifact carries invented data that looks plausible (a
+camelCase name where the source uses snake_case, a value with one digit
+changed, a timestamp one minute off) and one datum that exists in a source but
+is stated about something else.
+
+| Level | Runs | Invented data missed | Misattributed data missed | False `UNSOURCED` | `SOURCED` with a non-literal anchor | Mean cost | Mean time |
+|-------|------|----------------------|---------------------------|-------------------|-------------------------------------|-----------|-----------|
+| `low` | 9 | 0 of 39 | 0 of 9 | 0 of 39 | 0 of 62 | US$ 0.095 | 24.3 s |
+| `medium` | 9 | 0 of 39 | 0 of 9 | 0 of 39 | 2 of 76 | US$ 0.103 | 28.0 s |
+| `high` | 9 | 0 of 39 | 0 of 9 | 0 of 39 | 1 of 75 | US$ 0.131 | 40.7 s |
+
+The three non-literal anchors are the same case: two real lines of the source
+joined by ` / ` in the `evidence` field. Cost and time include the session that
+spawns the subagent and relays its answer. `high` cost 27% more and took 45%
+longer than `medium`, with the same result, so `medium` stays.
+
+What this does not show: the corpus is small and every level, `low` included,
+got everything right, so it does not separate the levels. It rules out a gain
+from `high` on artifacts of this size and difficulty; it says nothing about
+long artifacts or many sources. Rerun the eval after changing the agent's
+prompt or when a harder corpus exists.
 
 Specs: [`specs/_archived/model-routing-por-onda/`](./specs/_archived/model-routing-por-onda/)
 (current mechanism) and
